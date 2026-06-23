@@ -1,0 +1,950 @@
+{
+  "schema_version": "online_slam_parallel_runtime_v1",
+  "output_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957",
+  "slam_root": "/home/zyf/Public/slam",
+  "input_boundary": {
+    "owner": "DatasetReplaySource",
+    "runtime_cache": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache",
+    "runtime_pose_track_csv": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache/pose_track.csv",
+    "runtime_semantic_track_csv": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache/track.csv",
+    "runtime_cuvslam_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache/cuvslam",
+    "downstream_uses_original_dataset": false
+  },
+  "mode": "four_line_parallel_dataset_replay",
+  "runtime_backend": "process",
+  "process_startup": {
+    "ready": [
+      {
+        "process": "cuvslam_pose",
+        "status": "ready",
+        "timestamp": 1781769599.3347657
+      },
+      {
+        "process": "graph_backend",
+        "status": "ready",
+        "timestamp": 1781769601.1955817
+      },
+      {
+        "process": "yolo_sam_object",
+        "status": "ready",
+        "timestamp": 1781769607.183662
+      },
+      {
+        "process": "toposlam",
+        "status": "ready",
+        "timestamp": 1781769609.7077448
+      }
+    ],
+    "pending": [],
+    "timeout_s": 300.0
+  },
+  "semantic_frame_policy": {
+    "source_frame_hz_assumption": 2.0,
+    "target_hz": 1.0,
+    "effective_hz": 1.0,
+    "semantic_period_s": 1.0,
+    "stride": 2,
+    "high_rate_pose_stream": true,
+    "description": "Process 2/3 only consume one complete semantic frame every 1 second by default, while the pose line remains high rate."
+  },
+  "provider_modes": {
+    "pose_mode": "track",
+    "object_mode": "real",
+    "topology_mode": "descriptor"
+  },
+  "provider_config": {
+    "device": "cuda:0",
+    "yolo_device": "cuda:0",
+    "sam_device": "cuda:0",
+    "yolo_weights": "/home/zyf/Public/slam/models/yolo/best.pt",
+    "sam_checkpoint": "/home/zyf/Public/slam/models/sam/sam_vit_b_01ec64.pth",
+    "object3d_engine_root": "/home/zyf/Public/slam/third_party",
+    "opr_root": "/home/zyf/Public/slam/third_party/OpenPlaceRecognition",
+    "opr_config": "/home/zyf/Public/slam/models/opr/multi-image_lidar_late-fusion.yaml",
+    "opr_weights": "/home/zyf/Public/slam/models/opr/multi-image_lidar_late-fusion_itlp-finetune.pth",
+    "cuvslam_trajectory": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache/cuvslam/trajectory.csv",
+    "cuvslam_final_landmarks": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache/cuvslam/final_landmarks.ply",
+    "cuvslam_snapshots": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache/cuvslam/replay_snapshots.json",
+    "svo_path": null,
+    "enable_topology_hierarchy": true,
+    "async_topology_hierarchy": true,
+    "topology_hierarchy_every_n_fused": 60,
+    "topology_hierarchy_model": "gemma4:12b",
+    "topology_hierarchy_ollama_host": "http://127.0.0.1:11435",
+    "export_rerun": true,
+    "rerun_dataset_root": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache",
+    "rerun_cuvslam_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/replay_cache/cuvslam",
+    "rerun_output": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/rerun/semantic_topomap_replay.rrd"
+  },
+  "provider_diagnostics": {
+    "pose": {},
+    "object": {
+      "initialization_elapsed_ms": 7828.182,
+      "warmup": {
+        "enabled": true,
+        "yolo_elapsed_ms": 593.099,
+        "sam_elapsed_ms": 321.149
+      }
+    },
+    "topology": {
+      "descriptor_mode": "online_single_frame",
+      "descriptor_cache_size": 293,
+      "device": "cpu"
+    }
+  },
+  "lines": {
+    "line1": "cuvslam_pose",
+    "line2": "yolo_sam_object",
+    "line3": "toposlam",
+    "line4": "graph_backend_semantic_qa"
+  },
+  "events_selected": 9359,
+  "semantic_events_selected": 293,
+  "runtime": {
+    "produced_sensor_frames": 293,
+    "pose_packets": 9066,
+    "object_packets": 293,
+    "topo_packets": 293,
+    "fused_payloads": 293,
+    "kept_waypoints": 198,
+    "skipped_waypoints": 95,
+    "incomplete_frames": 0,
+    "worker_errors": [],
+    "worker_warnings": [
+      "async_topology_hierarchy_stale_result_ignored: async=[('topology:node_1', 10), ('topology:node_15', 7), ('topology:node_17', 12), ('topology:node_18', 8), ('topology:node_19', 28), ('topology:node_21', 7), ('topology:node_23', 5), ('topology:node_27', 12), ('topology:node_3', 5), ('topology:node_4', 11), ('topology:node_7', 11), ('topology:node_8', 8)] current=[('topology:node_0', 7), ('topology:node_1', 19), ('topology:node_15', 7), ('topology:node_17', 12), ('topology:node_18', 8), ('topology:node_19', 28), ('topology:node_2', 8), ('topology:node_21', 7), ('topology:node_23', 5), ('topology:node_27', 12), ('topology:node_3', 11), ('topology:node_4', 14), ('topology:node_5', 8), ('topology:node_7', 14), ('topology:node_8', 12)]"
+    ],
+    "elapsed_seconds": 385.918
+  },
+  "worker_shutdown_warnings": [],
+  "pose_backend": {},
+  "graph_backend": {
+    "graph_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/nav_graph.pkl",
+    "content_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/nav_graph_contents.json",
+    "imported_waypoints": 198,
+    "imported_observations": 78,
+    "stats": {
+      "schema_version": "nx-hierarchy-1",
+      "config": {
+        "topology_key_field": "class_node",
+        "merge_distance": 1.0,
+        "distance_dims": 2,
+        "waypoint_cell_size": 2.0,
+        "object_cell_size": 1.0,
+        "topology_cell_size": 4.0,
+        "min_confidence": 0.0,
+        "dynamic_classes": [
+          "bicycle",
+          "bird",
+          "bus",
+          "car",
+          "cat",
+          "dog",
+          "motorcycle",
+          "person",
+          "truck"
+        ]
+      },
+      "topology_nodes": 15,
+      "waypoint_nodes": 198,
+      "object_nodes": 24,
+      "semantic_region_nodes": 4,
+      "nav_objects": 24,
+      "dynamic_objects": 0,
+      "temporal_edges": 197,
+      "waypoint_object_edges": 71,
+      "semantic_region_edges": 18,
+      "raw_observations": 78,
+      "semantic_hierarchy": {
+        "schema_version": "llm_topology_hierarchy_v1",
+        "levels": 3,
+        "includes_topology_level": true,
+        "method": "vlm_caption_image_position_topology_clustering",
+        "semantic_region_nodes": 4,
+        "root_region_ids": [
+          "semantic_region:L3:1"
+        ],
+        "level_counts": {
+          "level_1": 15,
+          "level_2": 3,
+          "level_3": 1
+        },
+        "cluster_inputs": [
+          "topology_vlm_caption",
+          "topology_representative_image_feature",
+          "topology_centroid_xy",
+          "topology_adjacency"
+        ],
+        "timing": {
+          "elapsed_seconds": 63.435,
+          "caption_seconds": 48.236,
+          "clustering_seconds": 0.169,
+          "naming_seconds": 14.992
+        },
+        "caption_model": "gemma4:12b",
+        "debug_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/indexes/topology_hierarchy_summary.json"
+      }
+    },
+    "topology_pruning": {
+      "enabled": true,
+      "min_waypoints": 5,
+      "archived_topology_ids": [
+        "topology:node_6",
+        "topology:node_9",
+        "topology:node_10",
+        "topology:node_11",
+        "topology:node_12",
+        "topology:node_13",
+        "topology:node_14",
+        "topology:node_16",
+        "topology:node_20",
+        "topology:node_22",
+        "topology:node_24",
+        "topology:node_25",
+        "topology:node_26"
+      ],
+      "removed_topology_count": 13,
+      "removed_waypoint_count": 0,
+      "removed_object_count": 0,
+      "removed_topologies": [
+        {
+          "topology_id": "topology:node_6",
+          "topology_key": "node_6",
+          "waypoint_count": 2,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:32",
+            "waypoint:33"
+          ]
+        },
+        {
+          "topology_id": "topology:node_9",
+          "topology_key": "node_9",
+          "waypoint_count": 1,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:44"
+          ]
+        },
+        {
+          "topology_id": "topology:node_10",
+          "topology_key": "node_10",
+          "waypoint_count": 3,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:45",
+            "waypoint:46",
+            "waypoint:47"
+          ]
+        },
+        {
+          "topology_id": "topology:node_11",
+          "topology_key": "node_11",
+          "waypoint_count": 3,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:48",
+            "waypoint:49",
+            "waypoint:50"
+          ]
+        },
+        {
+          "topology_id": "topology:node_12",
+          "topology_key": "node_12",
+          "waypoint_count": 2,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:51",
+            "waypoint:52"
+          ]
+        },
+        {
+          "topology_id": "topology:node_13",
+          "topology_key": "node_13",
+          "waypoint_count": 2,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:53",
+            "waypoint:54"
+          ]
+        },
+        {
+          "topology_id": "topology:node_14",
+          "topology_key": "node_14",
+          "waypoint_count": 1,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:55"
+          ]
+        },
+        {
+          "topology_id": "topology:node_16",
+          "topology_key": "node_16",
+          "waypoint_count": 1,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:67"
+          ]
+        },
+        {
+          "topology_id": "topology:node_20",
+          "topology_key": "node_20",
+          "waypoint_count": 1,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:111"
+          ]
+        },
+        {
+          "topology_id": "topology:node_22",
+          "topology_key": "node_22",
+          "waypoint_count": 3,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:114",
+            "waypoint:116",
+            "waypoint:117"
+          ]
+        },
+        {
+          "topology_id": "topology:node_24",
+          "topology_key": "node_24",
+          "waypoint_count": 1,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:120"
+          ]
+        },
+        {
+          "topology_id": "topology:node_25",
+          "topology_key": "node_25",
+          "waypoint_count": 3,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:124",
+            "waypoint:125",
+            "waypoint:126"
+          ]
+        },
+        {
+          "topology_id": "topology:node_26",
+          "topology_key": "node_26",
+          "waypoint_count": 3,
+          "lifecycle_state": "archived",
+          "waypoint_ids": [
+            "waypoint:127",
+            "waypoint:128",
+            "waypoint:129"
+          ]
+        }
+      ],
+      "removed_waypoint_ids": [],
+      "removed_object_ids": []
+    },
+    "llm_topology_hierarchy": {
+      "schema_version": "llm_topology_hierarchy_v1",
+      "model": "gemma4:12b",
+      "ollama_host": "http://127.0.0.1:11435",
+      "topology_count": 15,
+      "region_count": 3,
+      "caption": {
+        "elapsed_seconds": 48.236,
+        "caption_count": 15,
+        "fallback_count": 0,
+        "fallback_topology_ids": [],
+        "shared_cache_hits": 0,
+        "stable_cache_hits": 12,
+        "local_cache_hits": 0,
+        "ollama_caption_count": 3,
+        "prompt_version": "multi_image_scene_description_v8"
+      },
+      "caption_cache_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/topology_caption_cache",
+      "clustering": {
+        "elapsed_seconds": 0.169,
+        "input_topology_count": 15,
+        "raw_region_count": 3,
+        "region_count": 3,
+        "method": "graph_community_over_caption_image_position_adjacency"
+      },
+      "naming": {
+        "elapsed_seconds": 14.992,
+        "source": "ollama",
+        "prompt_version": "evidence_region_naming_v4",
+        "root_name": "综合办公与公共空间",
+        "root_summary": "该区域涵盖了功能丰富的公共休息区、贯通的走廊通道以及专门的办公工作位"
+      },
+      "hierarchy": {
+        "schema_version": "llm_topology_hierarchy_v1",
+        "levels": 3,
+        "includes_topology_level": true,
+        "method": "vlm_caption_image_position_topology_clustering",
+        "semantic_region_nodes": 4,
+        "root_region_ids": [
+          "semantic_region:L3:1"
+        ],
+        "level_counts": {
+          "level_1": 15,
+          "level_2": 3,
+          "level_3": 1
+        },
+        "cluster_inputs": [
+          "topology_vlm_caption",
+          "topology_representative_image_feature",
+          "topology_centroid_xy",
+          "topology_adjacency"
+        ],
+        "timing": {
+          "elapsed_seconds": 63.435,
+          "caption_seconds": 48.236,
+          "clustering_seconds": 0.169,
+          "naming_seconds": 14.992
+        },
+        "caption_model": "gemma4:12b",
+        "debug_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/indexes/topology_hierarchy_summary.json"
+      },
+      "elapsed_seconds": 63.435,
+      "regions": [
+        {
+          "region_id": "semantic_region:L2:1",
+          "region_name": "多功能公共休息区",
+          "topology_ids": [
+            "topology:node_0",
+            "topology:node_1",
+            "topology:node_2",
+            "topology:node_3",
+            "topology:node_4",
+            "topology:node_5"
+          ],
+          "region_summary": "该区域包含大量座椅分布在宽敞空间内，兼具会议展示与休闲等待的复合功能"
+        },
+        {
+          "region_id": "semantic_region:L2:2",
+          "region_name": "公共走廊通道",
+          "topology_ids": [
+            "topology:node_15",
+            "topology:node_17",
+            "topology:node_18",
+            "topology:node_19",
+            "topology:node_21",
+            "topology:node_27",
+            "topology:node_7",
+            "topology:node_8"
+          ],
+          "region_summary": "该区域为典型的室内线性通行空间，具有开阔的墙面结构和明确的导向功能"
+        },
+        {
+          "region_id": "semantic_region:L2:3",
+          "region_name": "办公工作区",
+          "topology_ids": [
+            "topology:node_23"
+          ],
+          "region_summary": "该区域配备有桌椅及电脑设备，具有明确的办公或学习功能"
+        }
+      ],
+      "debug_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/indexes/topology_hierarchy_summary.json"
+    },
+    "async_llm_topology_hierarchy": {
+      "enabled": true,
+      "runs": [
+        {
+          "run_index": 1,
+          "fused_payloads": 60,
+          "topology_count": 3,
+          "output_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/async_topology_hierarchy/run_0001",
+          "ok": true,
+          "elapsed_ms": 20112.927,
+          "hierarchy_summary": {
+            "schema_version": "llm_topology_hierarchy_v1",
+            "model": "gemma4:12b",
+            "ollama_host": "http://127.0.0.1:11435",
+            "topology_count": 3,
+            "region_count": 2,
+            "caption": {
+              "elapsed_seconds": 20.063,
+              "caption_count": 3,
+              "fallback_count": 0,
+              "fallback_topology_ids": [],
+              "shared_cache_hits": 0,
+              "stable_cache_hits": 0,
+              "local_cache_hits": 0,
+              "ollama_caption_count": 3,
+              "prompt_version": "multi_image_scene_description_v8"
+            },
+            "caption_cache_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/topology_caption_cache",
+            "clustering": {
+              "elapsed_seconds": 0.013,
+              "input_topology_count": 3,
+              "raw_region_count": 2,
+              "region_count": 2,
+              "method": "graph_community_over_caption_image_position_adjacency"
+            },
+            "naming": {
+              "elapsed_seconds": 0.0,
+              "source": "disabled_async_caption_warmup",
+              "prompt_version": "evidence_region_naming_v4",
+              "root_name": "整体场景",
+              "root_summary": "该根区域包含全部二级拓扑语义区域。"
+            },
+            "hierarchy": {
+              "schema_version": "llm_topology_hierarchy_v1",
+              "levels": 3,
+              "includes_topology_level": true,
+              "method": "vlm_caption_image_position_topology_clustering",
+              "semantic_region_nodes": 3,
+              "root_region_ids": [
+                "semantic_region:L3:1"
+              ],
+              "level_counts": {
+                "level_1": 3,
+                "level_2": 2,
+                "level_3": 1
+              },
+              "cluster_inputs": [
+                "topology_vlm_caption",
+                "topology_representative_image_feature",
+                "topology_centroid_xy",
+                "topology_adjacency"
+              ],
+              "timing": {
+                "elapsed_seconds": 20.077,
+                "caption_seconds": 20.063,
+                "clustering_seconds": 0.013,
+                "naming_seconds": 0.0
+              },
+              "caption_model": "gemma4:12b",
+              "debug_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/async_topology_hierarchy/run_0001/visual_evidence/indexes/topology_hierarchy_summary.json"
+            },
+            "elapsed_seconds": 20.077,
+            "regions": [
+              {
+                "region_id": "semantic_region:L2:1",
+                "region_name": "室内公共区域",
+                "topology_ids": [
+                  "topology:node_1"
+                ],
+                "region_summary": "该区域包含 1 个拓扑节点、6 个途径点，主要依据拓扑图片描述、图片特征、位置和邻接关系聚合。"
+              },
+              {
+                "region_id": "semantic_region:L2:2",
+                "region_name": "室内走廊区域",
+                "topology_ids": [
+                  "topology:node_3",
+                  "topology:node_4"
+                ],
+                "region_summary": "该区域包含 2 个拓扑节点、16 个途径点，主要依据拓扑图片描述、图片特征、位置和邻接关系聚合。"
+              }
+            ],
+            "debug_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/async_topology_hierarchy/run_0001/visual_evidence/indexes/topology_hierarchy_summary.json"
+          }
+        },
+        {
+          "run_index": 2,
+          "fused_payloads": 240,
+          "topology_count": 12,
+          "output_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/async_topology_hierarchy/run_0002",
+          "ok": true,
+          "elapsed_ms": 57224.526,
+          "hierarchy_summary": {
+            "schema_version": "llm_topology_hierarchy_v1",
+            "model": "gemma4:12b",
+            "ollama_host": "http://127.0.0.1:11435",
+            "topology_count": 12,
+            "region_count": 4,
+            "caption": {
+              "elapsed_seconds": 57.052,
+              "caption_count": 12,
+              "fallback_count": 0,
+              "fallback_topology_ids": [],
+              "shared_cache_hits": 3,
+              "stable_cache_hits": 0,
+              "local_cache_hits": 0,
+              "ollama_caption_count": 9,
+              "prompt_version": "multi_image_scene_description_v8"
+            },
+            "caption_cache_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/topology_caption_cache",
+            "clustering": {
+              "elapsed_seconds": 0.017,
+              "input_topology_count": 12,
+              "raw_region_count": 4,
+              "region_count": 4,
+              "method": "graph_community_over_caption_image_position_adjacency"
+            },
+            "naming": {
+              "elapsed_seconds": 0.0,
+              "source": "disabled_async_caption_warmup",
+              "prompt_version": "evidence_region_naming_v4",
+              "root_name": "整体场景",
+              "root_summary": "该根区域包含全部二级拓扑语义区域。"
+            },
+            "hierarchy": {
+              "schema_version": "llm_topology_hierarchy_v1",
+              "levels": 3,
+              "includes_topology_level": true,
+              "method": "vlm_caption_image_position_topology_clustering",
+              "semantic_region_nodes": 5,
+              "root_region_ids": [
+                "semantic_region:L3:1"
+              ],
+              "level_counts": {
+                "level_1": 12,
+                "level_2": 4,
+                "level_3": 1
+              },
+              "cluster_inputs": [
+                "topology_vlm_caption",
+                "topology_representative_image_feature",
+                "topology_centroid_xy",
+                "topology_adjacency"
+              ],
+              "timing": {
+                "elapsed_seconds": 57.118,
+                "caption_seconds": 57.052,
+                "clustering_seconds": 0.017,
+                "naming_seconds": 0.0
+              },
+              "caption_model": "gemma4:12b",
+              "debug_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/async_topology_hierarchy/run_0002/visual_evidence/indexes/topology_hierarchy_summary.json"
+            },
+            "elapsed_seconds": 57.118,
+            "regions": [
+              {
+                "region_id": "semantic_region:L2:1",
+                "region_name": "室内公共区域",
+                "topology_ids": [
+                  "topology:node_1"
+                ],
+                "region_summary": "该区域包含 1 个拓扑节点、10 个途径点，主要依据拓扑图片描述、图片特征、位置和邻接关系聚合。"
+              },
+              {
+                "region_id": "semantic_region:L2:2",
+                "region_name": "室内走廊区域",
+                "topology_ids": [
+                  "topology:node_15",
+                  "topology:node_3",
+                  "topology:node_4",
+                  "topology:node_7",
+                  "topology:node_8"
+                ],
+                "region_summary": "该区域包含 5 个拓扑节点、42 个途径点，主要依据拓扑图片描述、图片特征、位置和邻接关系聚合。"
+              },
+              {
+                "region_id": "semantic_region:L2:3",
+                "region_name": "室内走廊区域",
+                "topology_ids": [
+                  "topology:node_17",
+                  "topology:node_18",
+                  "topology:node_19",
+                  "topology:node_21",
+                  "topology:node_27"
+                ],
+                "region_summary": "该区域包含 5 个拓扑节点、67 个途径点，主要依据拓扑图片描述、图片特征、位置和邻接关系聚合。"
+              },
+              {
+                "region_id": "semantic_region:L2:4",
+                "region_name": "办公区域",
+                "topology_ids": [
+                  "topology:node_23"
+                ],
+                "region_summary": "该区域包含 1 个拓扑节点、5 个途径点，主要依据拓扑图片描述、图片特征、位置和邻接关系聚合。"
+              }
+            ],
+            "debug_path": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/async_topology_hierarchy/run_0002/visual_evidence/indexes/topology_hierarchy_summary.json"
+          }
+        }
+      ],
+      "used_latest_result": false,
+      "latest_result_matches_current_topology": false,
+      "role": "caption_cache_warmup",
+      "warnings": [
+        "async_topology_hierarchy_stale_result_ignored: async=[('topology:node_1', 10), ('topology:node_15', 7), ('topology:node_17', 12), ('topology:node_18', 8), ('topology:node_19', 28), ('topology:node_21', 7), ('topology:node_23', 5), ('topology:node_27', 12), ('topology:node_3', 5), ('topology:node_4', 11), ('topology:node_7', 11), ('topology:node_8', 8)] current=[('topology:node_0', 7), ('topology:node_1', 19), ('topology:node_15', 7), ('topology:node_17', 12), ('topology:node_18', 8), ('topology:node_19', 28), ('topology:node_2', 8), ('topology:node_21', 7), ('topology:node_23', 5), ('topology:node_27', 12), ('topology:node_3', 11), ('topology:node_4', 14), ('topology:node_5', 8), ('topology:node_7', 14), ('topology:node_8', 12)]"
+      ]
+    },
+    "object3d_tracking_summary_json": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/object3d_tracking_summary.json",
+    "object3d_raw_object_count": 64,
+    "object3d_stable_object_count": 35,
+    "object3d_min_consecutive_frames": 2,
+    "object3d_nav_graph_filter": {
+      "enabled": true,
+      "source": "online_object3d_state_manager",
+      "stable_object_count": 35,
+      "input_detection_count": 99,
+      "kept_detection_count": 78,
+      "removed_detection_count": 21
+    },
+    "waypoint_sampling": {
+      "enabled": true,
+      "input_frames": 293,
+      "kept_waypoints": 198,
+      "removed_waypoints": 95,
+      "min_distance_m": 0.8,
+      "min_yaw_deg": 25.0,
+      "keep_topology_change": true,
+      "reasons_count": {
+        "distance": 157,
+        "first": 1,
+        "topology_change": 57,
+        "yaw": 59
+      },
+      "kept_frame_indices": [
+        0,
+        18,
+        20,
+        22,
+        26,
+        30,
+        34,
+        38,
+        42,
+        44,
+        46,
+        48,
+        50,
+        52,
+        54,
+        56,
+        58,
+        60,
+        64,
+        68,
+        72,
+        76,
+        78,
+        80,
+        82,
+        84,
+        86,
+        88,
+        90,
+        92,
+        94,
+        96,
+        98,
+        100,
+        104,
+        106,
+        108,
+        110,
+        114,
+        118,
+        122,
+        126,
+        130,
+        132,
+        134,
+        136,
+        140,
+        144,
+        146,
+        150,
+        152,
+        156,
+        158,
+        162,
+        164,
+        166,
+        170,
+        176,
+        180,
+        186,
+        194,
+        196,
+        198,
+        202,
+        204,
+        206,
+        210,
+        212,
+        216,
+        220,
+        222,
+        224,
+        226,
+        228,
+        232,
+        234,
+        236,
+        240,
+        242,
+        244,
+        246,
+        248,
+        250,
+        252,
+        254,
+        256,
+        258,
+        260,
+        262,
+        264,
+        266,
+        268,
+        270,
+        272,
+        274,
+        276,
+        278,
+        280,
+        282,
+        284,
+        286,
+        288,
+        290,
+        292,
+        294,
+        296,
+        298,
+        300,
+        302,
+        304,
+        306,
+        308,
+        312,
+        316,
+        318,
+        322,
+        326,
+        328,
+        332,
+        336,
+        338,
+        342,
+        346,
+        350,
+        352,
+        356,
+        360,
+        364,
+        368,
+        370,
+        374,
+        380,
+        382,
+        386,
+        390,
+        392,
+        394,
+        396,
+        398,
+        400,
+        402,
+        404,
+        406,
+        408,
+        410,
+        412,
+        414,
+        416,
+        418,
+        420,
+        422,
+        424,
+        426,
+        428,
+        430,
+        432,
+        434,
+        436,
+        438,
+        440,
+        444,
+        446,
+        448,
+        452,
+        456,
+        460,
+        464,
+        468,
+        472,
+        476,
+        478,
+        480,
+        482,
+        484,
+        486,
+        488,
+        490,
+        492,
+        494,
+        498,
+        500,
+        504,
+        508,
+        510,
+        514,
+        516,
+        518,
+        520,
+        522,
+        524,
+        526,
+        528,
+        530,
+        532,
+        534,
+        538,
+        546,
+        550
+      ]
+    },
+    "nav_visualization_3d_html": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/nav_graph_visualization_3d.html",
+    "object3d_global_map_html": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/object3d_global_map.html",
+    "visual_evidence": {
+      "schema_version": "semantic_topomap_visual_evidence_v1",
+      "root_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence",
+      "visual_index": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/indexes/visual_index.json",
+      "object_track_count": 33,
+      "waypoint_image_count": 198,
+      "topology_count": 28,
+      "image_count": 384,
+      "selection_policy": "role_based_without_scores"
+    },
+    "qa_dsg": {
+      "schema_version": "semantic_topomap_dsg_v1",
+      "output_dir": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg",
+      "final_dsg": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg/final_dsg.json",
+      "live_dsg": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg/live_dsg.json",
+      "mapping_events": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg/mapping_events.jsonl",
+      "object_text_index": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg/indexes/object_text_index.json",
+      "region_text_index": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg/indexes/region_text_index.json",
+      "visual_index": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/indexes/visual_index.json",
+      "counts": {
+        "agents": 1,
+        "waypoints": 198,
+        "objects": 24,
+        "topologies": 15,
+        "semantic_regions": 4,
+        "edges": 750
+      },
+      "source_files": {
+        "nav_graph_contents": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/nav_graph_contents.json",
+        "object3d_tracking_summary": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/object3d_tracking_summary.json",
+        "track_csv": null,
+        "mapping_events": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg/mapping_events.jsonl"
+      },
+      "track_csv_used": false
+    },
+    "backend_packet_counts": {
+      "expected_semantic_frames": 293,
+      "received_sensor_frames": 293,
+      "received_object_packets": 293,
+      "received_topo_packets": 293
+    },
+    "rerun": {
+      "enabled": true,
+      "ok": true,
+      "output": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/rerun/semantic_topomap_replay.rrd",
+      "summary": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/rerun/semantic_topomap_replay.summary.json",
+      "returncode": 0,
+      "stderr_tail": ""
+    }
+  },
+  "outputs": {
+    "event_log": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/online_runtime_events.jsonl",
+    "nav_graph": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/nav_graph.pkl",
+    "nav_graph_contents": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/nav_graph_contents.json",
+    "nav_graph_stats": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/nav_graph_stats.json",
+    "qa_live": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg/live_dsg.json",
+    "qa_final": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/qa_dsg/final_dsg.json",
+    "visual_index": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/semantic_map/visual_evidence/indexes/visual_index.json",
+    "rerun": "/home/zyf/online_slam/outputs/test7_18call_full_20260618_075957/rerun/semantic_topomap_replay.rrd"
+  }
+}

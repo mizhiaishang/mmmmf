@@ -1,0 +1,74 @@
+# Runtime outputs
+outputs/
+runs/
+replay_cache/
+semantic_map/
+*.rrd
+*.html
+*.jsonl
+
+# Datasets and prepared data
+dataset*/
+prepared*/
+extracted/
+front_cam/
+back_cam/
+depth/
+lidar/
+zed/
+
+# Model weights and large binaries
+models/
+slam_core/models/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.safetensors
+*.ckpt
+
+# Platform-specific binaries/build products
+*.so
+*.o
+*.a
+build/
+dist/
+*.egg-info/
+
+# Heavy/non-runtime OpenPlaceRecognition extras kept locally but not in minimal git package
+slam_core/third_party/OpenPlaceRecognition/.dvc/
+slam_core/third_party/OpenPlaceRecognition/.dvcignore
+slam_core/third_party/OpenPlaceRecognition/.flake8
+slam_core/third_party/OpenPlaceRecognition/.gitignore
+slam_core/third_party/OpenPlaceRecognition/.gitmodules
+slam_core/third_party/OpenPlaceRecognition/.pre-commit-config.yaml
+slam_core/third_party/OpenPlaceRecognition/.readthedocs.yaml
+slam_core/third_party/OpenPlaceRecognition/docker/
+slam_core/third_party/OpenPlaceRecognition/docs/
+slam_core/third_party/OpenPlaceRecognition/img/
+slam_core/third_party/OpenPlaceRecognition/notebooks/
+slam_core/third_party/OpenPlaceRecognition/scripts/
+slam_core/third_party/OpenPlaceRecognition/tests/
+slam_core/third_party/OpenPlaceRecognition/third_party/
+slam_core/third_party/OpenPlaceRecognition/mypy.ini
+slam_core/third_party/OpenPlaceRecognition/noxfile.py
+slam_core/third_party/OpenPlaceRecognition/requirements-dev.txt
+slam_core/third_party/OpenPlaceRecognition/requirements-notebook.txt
+slam_core/third_party/OpenPlaceRecognition/test.py
+slam_core/third_party/OpenPlaceRecognition/test_depth_estimation.py
+slam_core/third_party/OpenPlaceRecognition/train.py
+
+# Python/cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Logs/temp
+*.log
+*.tmp
+*.bak

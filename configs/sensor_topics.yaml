@@ -1,0 +1,32 @@
+sensor_contract:
+  time_base: nanoseconds
+  semantic_rate_hz: 1.0
+  high_rate_pose_stream: true
+
+inputs:
+  zed_or_video:
+    required_for: cuvslam_pose_process
+    expected_data: continuous ZED/SVO/video frames with timestamps
+  front_rgb:
+    required_for: object3d_process and toposlam_process
+    expected_data: synchronized RGB image for each semantic frame
+  front_depth:
+    required_for: object3d_process
+    expected_data: metric depth aligned to front_rgb
+  rear_rgb:
+    required_for: toposlam_process
+    expected_data: synchronized rear camera RGB
+  lidar:
+    required_for: toposlam_process
+    expected_data: point cloud or descriptor-ready LiDAR frame
+
+outputs:
+  pose_packet:
+    producer: cuvslam_pose_process
+    consumer: object3d_process, toposlam_process, graph_backend
+  object_packet:
+    producer: object3d_process
+    consumer: graph_backend
+  topology_packet:
+    producer: toposlam_process
+    consumer: graph_backend

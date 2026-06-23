@@ -1,0 +1,28 @@
+package_root: /home/jetson/onlion
+slam_root: ${package_root}/slam_core
+model_root: ${slam_root}/models
+output_root: ${package_root}/outputs
+
+runtime:
+  semantic_frame_hz: 1.0
+  queue_size: 64
+  process_startup_timeout_s: 300
+  topology_min_waypoints: 5
+  pose_mode: track
+  cuda_visible_devices: "0"
+
+models:
+  yolo_weights: ${model_root}/yolo/best.pt
+  sam_checkpoint: ${model_root}/sam/sam_vit_b_01ec64.pth
+  sam_model_type: vit_b
+  opr_root: ${slam_root}/third_party/OpenPlaceRecognition
+  opr_config: ${model_root}/opr/multi-image_lidar_late-fusion.yaml
+  opr_weights: ${model_root}/opr/multi-image_lidar_late-fusion_itlp-finetune.pth
+  topology_hierarchy_model: gemma4:12b
+  ollama_host: http://127.0.0.1:11434
+
+outputs:
+  final_rrd: ${output_root}/run/rerun/semantic_topomap_replay.rrd
+  nav_html: ${output_root}/run/semantic_map/nav_graph_visualization_3d.html
+  object_html: ${output_root}/run/semantic_map/object3d_global_map.html
+  qa_final: ${output_root}/run/semantic_map/qa_dsg/final_dsg.json
