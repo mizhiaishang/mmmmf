@@ -91,7 +91,6 @@ class ReplayConfig:
     start_row: int = 0
     end_row: int = 0
     strict: bool = False
-    prepared_dir: Path | None = None
     cache_dir: Path | None = None
     cuvslam_dir: Path | None = None
     svo_path: Path | None = None
@@ -110,20 +109,13 @@ class DatasetReplaySource:
         self.timeline_path = self.sync_dir / "timeline.json"
         self.zed_index_path = self.dataset / "zed" / "zed_svo_index.csv"
         self.svo_path = (config.svo_path.resolve() if config.svo_path is not None else self.dataset / "zed" / "zed.svo2")
-        self.prepared_dir = config.prepared_dir.resolve() if config.prepared_dir is not None else None
-        self.prepared_track_path = self.prepared_dir / "track.csv" if self.prepared_dir is not None else None
-        self.extracted_dir = self.prepared_dir.parent / "extracted" if self.prepared_dir is not None else None
         self.cache_dir = config.cache_dir.resolve() if config.cache_dir is not None else None
         if self.cache_dir is not None:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.runtime_pose_track_path = self._materialize_pose_track_csv()
-        self.runtime_semantic_track_path = self._initialize_semantic_track_csv()
-        self.runtime_track_path = self.runtime_pose_track_path
         self.runtime_cuvslam_dir = self._materialize_cuvslam_dir(config.cuvslam_dir)
         self.runtime_svo_path = self._materialize_svo_path() if bool(config.materialize_svo) else None
         self.timeline = self._load_timeline()
-        self.prepared_rows = self._load_prepared_rows()
-        self.rows = self.prepared_rows if self.prepared_rows else self._load_rows()
+        self.rows = self._load_rows()
         self.zed_rows = self._load_zed_rows()
         self.zed_rows_by_recorded_index = self._index_zed_rows_by_recorded_index()
         self._missing_assets: list[dict[str, Any]] = []
@@ -149,31 +141,6 @@ class DatasetReplaySource:
             rows = rows[start:]
         return rows
 
-    def _materialize_pose_track_csv(self) -> Path | None:
-        if self.cache_dir is None or self.prepared_track_path is None or not self.prepared_track_path.exists():
-            return None
-        dst = self.cache_dir / "pose_track.csv"
-        shutil.copy2(self.prepared_track_path, dst)
-        return dst
-
-    def _initialize_semantic_track_csv(self) -> Path | None:
-        if self.cache_dir is None or self.prepared_track_path is None or not self.prepared_track_path.exists():
-            return None
-        dst = self.cache_dir / "track.csv"
-        with self.prepared_track_path.open("r", newline="", encoding="utf-8") as src_handle:
-            reader = csv.reader(src_handle)
-            header = next(reader, None)
-        if not header:
-            return None
-        semantic_header = list(header)
-        for field in ("sequence_index", "semantic_frame_index"):
-            if field not in semantic_header:
-                semantic_header.append(field)
-        with dst.open("w", newline="", encoding="utf-8") as dst_handle:
-            writer = csv.writer(dst_handle)
-            writer.writerow(semantic_header)
-        return dst
-
     def _materialize_cuvslam_dir(self, source_dir: Path | None) -> Path | None:
         if self.cache_dir is None or source_dir is None:
             return None
@@ -187,7 +154,7 @@ class DatasetReplaySource:
             if src.exists():
                 dst = dst_dir / name
                 if src.suffix.lower() == ".json":
-                    self._copy_sanitized_json(src, dst, hidden_roots=[self.dataset, self.prepared_dir, source])
+                    self._copy_sanitized_json(src, dst, hidden_roots=[self.dataset, source])
                 else:
                     shutil.copy2(src, dst)
         return dst_dir
@@ -225,19 +192,6 @@ class DatasetReplaySource:
 
         dst.write_text(json.dumps(sanitize(data), ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def _load_prepared_rows(self) -> list[dict[str, Any]]:
-        if self.prepared_track_path is None or not self.prepared_track_path.exists():
-            return []
-        with self.prepared_track_path.open("r", newline="", encoding="utf-8") as handle:
-            rows = [dict(row) for row in csv.DictReader(handle)]
-        start = max(0, int(self.config.start_row))
-        end = int(self.config.end_row)
-        if end > 0:
-            rows = rows[start:end]
-        elif start > 0:
-            rows = rows[start:]
-        return rows
-
     def _index_zed_rows_by_recorded_index(self) -> dict[int, dict[str, Any]]:
         indexed: dict[int, dict[str, Any]] = {}
         for row in self.zed_rows:
@@ -264,17 +218,14 @@ class DatasetReplaySource:
     def summary(self) -> dict[str, Any]:
         events = self.events()
         timestamps = [int(item["timestamp_ns"]) for item in events if item.get("timestamp_ns") is not None]
+        sensor_frames = [item for item in events if str(item.get("event_type") or "") == "sensor_frame"]
         period_ns = _as_int(self.timeline.get("period_ns"))
         return {
             "dataset": str(self.dataset),
             "alignment": str(self.alignment_path),
-            "prepared_track": str(self.prepared_track_path) if self.prepared_track_path else None,
             "runtime_cache": str(self.cache_dir) if self.cache_dir else None,
-            "runtime_pose_track": str(self.runtime_pose_track_path) if self.runtime_pose_track_path else None,
-            "runtime_semantic_track": str(self.runtime_semantic_track_path) if self.runtime_semantic_track_path else None,
             "runtime_cuvslam_dir": str(self.runtime_cuvslam_dir) if self.runtime_cuvslam_dir else None,
             "runtime_svo_path": str(self.runtime_svo_path) if self.runtime_svo_path else None,
-            "uses_prepared_track_rows": bool(self.prepared_rows),
             "timeline": self.timeline,
             "mode": self.config.mode,
             "rows": len(self.rows),
@@ -284,6 +235,24 @@ class DatasetReplaySource:
             "end_ns": max(timestamps) if timestamps else None,
             "duration_s": ((max(timestamps) - min(timestamps)) / NS_PER_SECOND) if len(timestamps) >= 2 else 0.0,
             "nominal_period_s": (period_ns / NS_PER_SECOND) if period_ns else None,
+            "sensor_frame_alignment": {
+                "count": len(sensor_frames),
+                "with_recorded_frame_index": sum(
+                    1
+                    for item in sensor_frames
+                    if _as_int((item.get("frame_ids") or {}).get("recorded_frame_index") if isinstance(item.get("frame_ids"), dict) else None) is not None
+                ),
+                "with_zed_frame_id": sum(
+                    1
+                    for item in sensor_frames
+                    if _as_int((item.get("frame_ids") or {}).get("zed_frame_id") if isinstance(item.get("frame_ids"), dict) else None) is not None
+                ),
+                "with_jetson_timestamp_ns": sum(
+                    1
+                    for item in sensor_frames
+                    if _as_int((item.get("sync") or {}).get("jetson_timestamp_ns") if isinstance(item.get("sync"), dict) else None) is not None
+                ),
+            },
             "missing_assets": self._missing_assets,
             "missing_asset_count": len(self._missing_assets),
         }
@@ -364,11 +333,11 @@ class DatasetReplaySource:
         }
 
     def _frame_event(self, sequence_index: int, row: dict[str, Any]) -> dict[str, Any]:
-        if self.prepared_rows and self.prepared_dir is not None:
-            return self._prepared_frame_event(sequence_index, row)
-        timestamp_ns = int(_as_int(row.get("timestamp_ns"), 0) or 0)
+        aligned = self._aligned_sensor_context(row)
+        alignment_timestamp_ns = int(_as_int(row.get("timestamp_ns"), 0) or 0)
+        timestamp_ns = int(aligned["jetson_timestamp_ns"] or alignment_timestamp_ns)
         sync_id = int(_as_int(row.get("sync_id"), sequence_index) or sequence_index)
-        depth_path = self._depth_path(row, timestamp_ns)
+        depth_path = self._depth_path(row, alignment_timestamp_ns)
         return {
             "event_type": "sensor_frame",
             "source": "dataset_replay",
@@ -377,85 +346,51 @@ class DatasetReplaySource:
             "sequence_index": sequence_index,
             "timestamp_ns": timestamp_ns,
             "timestamp_s": timestamp_ns / NS_PER_SECOND,
-            "frame_ids": self._frame_ids(row),
+            "timestamp_domain": "jetson_replay" if aligned["jetson_timestamp_ns"] is not None else "alignment_replay",
+            "jetson_timestamp_ns": aligned["jetson_timestamp_ns"],
+            "zed_image_timestamp_ns": aligned["zed_image_timestamp_ns"],
+            "frame_ids": self._frame_ids(row, aligned),
             "assets": {
-                "front_rgb": self._asset(sync_id, "front_rgb", _resolve_csv_path(self.sync_dir, row.get("front_image_path")), timestamp_ns),
-                "rear_rgb": self._asset(sync_id, "rear_rgb", _resolve_csv_path(self.sync_dir, row.get("rear_rgb_path")), timestamp_ns),
-                "depth": self._asset(sync_id, "depth", depth_path, timestamp_ns),
-                "lidar_scan": self._asset(sync_id, "lidar_scan", _resolve_csv_path(self.sync_dir, row.get("lidar_scan_path")), timestamp_ns),
+                "front_rgb": self._asset(
+                    sync_id,
+                    "front_rgb",
+                    _resolve_csv_path(self.sync_dir, row.get("front_image_path")),
+                    timestamp_ns,
+                    runtime_timestamp_ns=timestamp_ns,
+                ),
+                "rear_rgb": self._asset(
+                    sync_id,
+                    "rear_rgb",
+                    _resolve_csv_path(self.sync_dir, row.get("rear_rgb_path")),
+                    timestamp_ns,
+                    runtime_timestamp_ns=timestamp_ns,
+                ),
+                "depth": self._asset(
+                    sync_id,
+                    "depth",
+                    depth_path,
+                    timestamp_ns,
+                    runtime_timestamp_ns=timestamp_ns,
+                ),
+                "lidar_scan": self._asset(
+                    sync_id,
+                    "lidar_scan",
+                    _resolve_csv_path(self.sync_dir, row.get("lidar_scan_path")),
+                    timestamp_ns,
+                    runtime_timestamp_ns=timestamp_ns,
+                ),
             },
-            "sync": self._sync_payload(row),
+            "sync": self._sync_payload(row, aligned),
             "lidar": self._lidar_payload(row),
         }
 
-    def _prepared_frame_event(self, sequence_index: int, row: dict[str, Any]) -> dict[str, Any]:
-        assert self.prepared_dir is not None
-        timestamp_ns = int(
-            _as_int(row.get("timestamp"))
-            or _as_int(row.get("front_cam_ts"))
-            or _as_int(row.get("jetson_timestamp_ns"))
-            or 0
-        )
-        front_ts = int(_as_int(row.get("front_cam_ts"), timestamp_ns) or timestamp_ns)
-        rear_ts = int(_as_int(row.get("back_cam_ts"), timestamp_ns) or timestamp_ns)
-        lidar_ts = int(_as_int(row.get("lidar_ts"), timestamp_ns) or timestamp_ns)
-        depth_ts = int(_as_int(row.get("depth_ts"), front_ts) or front_ts)
-        zed_frame_id = _as_int(row.get("zed_frame_id"))
-        slam_frame_id = _as_int(row.get("slam_frame_id"))
-        zed_timestamp_ns = _as_int(row.get("zed_image_timestamp_ns"))
-        return {
-            "event_type": "sensor_frame",
-            "source": "prepared_track_replay",
-            "runtime_cache": str(self.cache_dir) if self.cache_dir else None,
-            "sync_id": sequence_index,
-            "sequence_index": sequence_index,
-            "timestamp_ns": timestamp_ns,
-            "timestamp_s": timestamp_ns / NS_PER_SECOND,
-            "timestamp_domain": "prepared_track_jetson",
-            "jetson_timestamp_ns": _as_int(row.get("jetson_timestamp_ns"), timestamp_ns),
-            "zed_image_timestamp_ns": zed_timestamp_ns,
-            "frame_ids": {
-                "front_frame_id": zed_frame_id,
-                "front_recorded_frame_index": zed_frame_id,
-                "zed_frame_id": zed_frame_id,
-                "slam_frame_id": slam_frame_id,
-            },
-            "assets": {
-                "front_rgb": self._asset(sequence_index, "front_rgb", self.prepared_dir / "front_cam" / f"{front_ts}.png", timestamp_ns),
-                "rear_rgb": self._asset(sequence_index, "rear_rgb", self.prepared_dir / "back_cam" / f"{rear_ts}.png", timestamp_ns),
-                "depth": self._asset(sequence_index, "depth", self.prepared_dir / "depth" / f"{depth_ts}.png", timestamp_ns),
-                "lidar_scan": self._asset(sequence_index, "lidar_scan", self.prepared_dir / "lidar" / f"{lidar_ts}.bin", timestamp_ns),
-            },
-            "sync": {
-                "sync_timestamp_ns": timestamp_ns,
-                "front_dt_ms": 0.0,
-                "rear_dt_ms": None,
-                "jetson_timestamp_ns": _as_int(row.get("jetson_timestamp_ns"), timestamp_ns),
-                "zed_image_timestamp_ns": zed_timestamp_ns,
-                "slam_timestamp_ns": _as_int(row.get("slam_timestamp_ns")),
-                "slam_match_dt_ns": _as_int(row.get("slam_match_dt_ns")),
-            },
-            "lidar": {
-                "packet_start": None,
-                "packet_end": None,
-                "packet_count": None,
-                "time_start_ns": None,
-                "time_end_ns": None,
-            },
-            "prepared": {
-                "track_csv": str(self.runtime_semantic_track_path) if self.runtime_semantic_track_path else None,
-                "track_row_index": sequence_index,
-                "pose_source": row.get("pose_source"),
-                "slam_axis_map": row.get("slam_axis_map"),
-            },
-            "runtime_track_row": self._runtime_track_row_from_prepared_row(row, sequence_index),
-        }
-
     def _stream_events(self, sequence_index: int, row: dict[str, Any]) -> list[dict[str, Any]]:
+        aligned = self._aligned_sensor_context(row)
         base_ts = int(_as_int(row.get("timestamp_ns"), 0) or 0)
+        runtime_ts = int(aligned["jetson_timestamp_ns"] or base_ts)
         sync_id = int(_as_int(row.get("sync_id"), sequence_index) or sequence_index)
-        frame_ids = self._frame_ids(row)
-        sync_payload = self._sync_payload(row)
+        frame_ids = self._frame_ids(row, aligned)
+        sync_payload = self._sync_payload(row, aligned)
         lidar_payload = self._lidar_payload(row)
 
         front_ts = base_ts + (_ns_from_ms(row.get("front_dt_ms")) or 0)
@@ -469,36 +404,58 @@ class DatasetReplaySource:
                 sequence_index,
                 "front_rgb",
                 front_ts,
-                self._asset(sync_id, "front_rgb", _resolve_csv_path(self.sync_dir, row.get("front_image_path")), front_ts),
+                self._asset(
+                    sync_id,
+                    "front_rgb",
+                    _resolve_csv_path(self.sync_dir, row.get("front_image_path")),
+                    front_ts,
+                    runtime_timestamp_ns=runtime_ts,
+                ),
                 frame_ids,
                 sync_payload,
+                aligned,
             ),
             self._stream_event(
                 sync_id,
                 sequence_index,
                 "rear_rgb",
                 rear_ts,
-                self._asset(sync_id, "rear_rgb", _resolve_csv_path(self.sync_dir, row.get("rear_rgb_path")), rear_ts),
+                self._asset(
+                    sync_id,
+                    "rear_rgb",
+                    _resolve_csv_path(self.sync_dir, row.get("rear_rgb_path")),
+                    rear_ts,
+                    runtime_timestamp_ns=runtime_ts,
+                ),
                 frame_ids,
                 sync_payload,
+                aligned,
             ),
             self._stream_event(
                 sync_id,
                 sequence_index,
                 "depth",
                 base_ts,
-                self._asset(sync_id, "depth", depth_path, base_ts),
+                self._asset(sync_id, "depth", depth_path, base_ts, runtime_timestamp_ns=runtime_ts),
                 frame_ids,
                 sync_payload,
+                aligned,
             ),
             self._stream_event(
                 sync_id,
                 sequence_index,
                 "lidar_scan",
                 lidar_ts,
-                self._asset(sync_id, "lidar_scan", _resolve_csv_path(self.sync_dir, row.get("lidar_scan_path")), lidar_ts),
+                self._asset(
+                    sync_id,
+                    "lidar_scan",
+                    _resolve_csv_path(self.sync_dir, row.get("lidar_scan_path")),
+                    lidar_ts,
+                    runtime_timestamp_ns=runtime_ts,
+                ),
                 frame_ids,
                 sync_payload,
+                aligned,
                 lidar_payload,
             ),
         ]
@@ -512,6 +469,7 @@ class DatasetReplaySource:
         asset: dict[str, Any],
         frame_ids: dict[str, Any],
         sync_payload: dict[str, Any],
+        aligned: dict[str, Any],
         lidar_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         event = {
@@ -523,6 +481,9 @@ class DatasetReplaySource:
             "stream": stream,
             "timestamp_ns": int(timestamp_ns),
             "timestamp_s": int(timestamp_ns) / NS_PER_SECOND,
+            "timestamp_domain": "sensor_stream",
+            "jetson_timestamp_ns": aligned["jetson_timestamp_ns"],
+            "zed_image_timestamp_ns": aligned["zed_image_timestamp_ns"],
             "frame_ids": frame_ids,
             "asset": asset,
             "sync": sync_payload,
@@ -533,21 +494,17 @@ class DatasetReplaySource:
 
     def _depth_path(self, row: dict[str, Any], timestamp_ns: int) -> Path:
         dataset_depth = self.dataset / "depth" / f"{int(timestamp_ns)}.png"
-        if dataset_depth.exists():
-            return dataset_depth
-        extracted_depth_dir = self.extracted_dir / "front_depth" if self.extracted_dir is not None else None
-        if extracted_depth_dir is not None and extracted_depth_dir.exists():
-            recorded = _as_int(row.get("front_recorded_frame_index"))
-            zed_row = self.zed_rows_by_recorded_index.get(int(recorded)) if recorded is not None else None
-            zed_ts = _as_int(zed_row.get("zed_image_timestamp_ns")) if isinstance(zed_row, dict) else None
-            if zed_ts is not None:
-                rounded_ns = int(zed_ts // 1000 * 1000)
-                extracted_depth = extracted_depth_dir / f"{rounded_ns}.png"
-                if extracted_depth.exists():
-                    return extracted_depth
         return dataset_depth
 
-    def _asset(self, sync_id: int, name: str, path: Path | None, timestamp_ns: int | None) -> dict[str, Any]:
+    def _asset(
+        self,
+        sync_id: int,
+        name: str,
+        path: Path | None,
+        timestamp_ns: int | None,
+        *,
+        runtime_timestamp_ns: int | None = None,
+    ) -> dict[str, Any]:
         if path is None:
             payload = {"path": None, "relative_path": None, "exists": False, "timestamp_ns": timestamp_ns}
             self._missing_assets.append({"sync_id": sync_id, "asset": name, "path": None})
@@ -565,7 +522,7 @@ class DatasetReplaySource:
                 "dataset_asset_hidden": True,
             }
         if self.config.materialize_assets_on_demand and self.cache_dir is not None:
-            runtime_path = self._runtime_asset_target(name, source_path) if exists else source_path
+            runtime_path = self._runtime_asset_target(name, source_path, runtime_timestamp_ns=runtime_timestamp_ns)
             return {
                 "path": str(runtime_path),
                 "relative_path": _relative_or_absolute(runtime_path, self.cache_dir or self.dataset),
@@ -574,7 +531,7 @@ class DatasetReplaySource:
                 "source_path": str(source_path),
                 "materialized": False,
             }
-        runtime_path = self._runtime_asset_path(name, source_path) if exists else source_path
+        runtime_path = self._runtime_asset_path(name, source_path, runtime_timestamp_ns=runtime_timestamp_ns) if exists else source_path
         return {
             "path": str(runtime_path),
             "relative_path": _relative_or_absolute(runtime_path, self.cache_dir or self.dataset),
@@ -582,7 +539,7 @@ class DatasetReplaySource:
             "timestamp_ns": timestamp_ns,
         }
 
-    def _runtime_asset_target(self, name: str, source: Path) -> Path:
+    def _runtime_asset_target(self, name: str, source: Path, *, runtime_timestamp_ns: int | None = None) -> Path:
         if self.cache_dir is None:
             return source
         subdir = {
@@ -593,34 +550,49 @@ class DatasetReplaySource:
         }.get(name)
         if subdir is None:
             return source
+        if runtime_timestamp_ns is not None:
+            return self.cache_dir / subdir / f"{int(runtime_timestamp_ns)}{source.suffix}"
         return self.cache_dir / subdir / source.name
 
-    def _runtime_asset_path(self, name: str, source: Path) -> Path:
-        dst = self._runtime_asset_target(name, source)
+    def _runtime_asset_path(self, name: str, source: Path, *, runtime_timestamp_ns: int | None = None) -> Path:
+        dst = self._runtime_asset_target(name, source, runtime_timestamp_ns=runtime_timestamp_ns)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        if not dst.exists():
+        if source.exists() and not dst.exists():
             shutil.copy2(source, dst)
         return dst
 
-    @staticmethod
-    def _runtime_track_row_from_prepared_row(row: dict[str, Any], sequence_index: int) -> dict[str, Any]:
-        track_row = dict(row)
-        track_row["sequence_index"] = int(sequence_index)
-        track_row["semantic_frame_index"] = None
-        return track_row
+    def _aligned_sensor_context(self, row: dict[str, Any]) -> dict[str, Any]:
+        recorded_frame_index = _as_int(row.get("front_recorded_frame_index"))
+        zed_row = self.zed_rows_by_recorded_index.get(int(recorded_frame_index)) if recorded_frame_index is not None else None
+        return {
+            "recorded_frame_index": int(recorded_frame_index) if recorded_frame_index is not None else None,
+            "zed_frame_id": _as_int(zed_row.get("frame_id")) if isinstance(zed_row, dict) else None,
+            "jetson_timestamp_ns": _as_int(zed_row.get("jetson_timestamp_ns")) if isinstance(zed_row, dict) else None,
+            "zed_image_timestamp_ns": _as_int(zed_row.get("zed_image_timestamp_ns")) if isinstance(zed_row, dict) else None,
+            "delta_jetson_ms": _as_float(zed_row.get("delta_jetson_ms")) if isinstance(zed_row, dict) else None,
+            "delta_zed_ms": _as_float(zed_row.get("delta_zed_ms")) if isinstance(zed_row, dict) else None,
+        }
 
     @staticmethod
-    def _frame_ids(row: dict[str, Any]) -> dict[str, Any]:
+    def _frame_ids(row: dict[str, Any], aligned: dict[str, Any]) -> dict[str, Any]:
         return {
             "front_frame_id": _as_int(row.get("front_frame_id")),
             "front_recorded_frame_index": _as_int(row.get("front_recorded_frame_index")),
+            "recorded_frame_index": _as_int(aligned.get("recorded_frame_index")),
+            "zed_frame_id": _as_int(aligned.get("zed_frame_id")),
             "rear_frame_id": _as_int(row.get("rear_frame_id")),
         }
 
     @staticmethod
-    def _sync_payload(row: dict[str, Any]) -> dict[str, Any]:
+    def _sync_payload(row: dict[str, Any], aligned: dict[str, Any]) -> dict[str, Any]:
+        alignment_timestamp_ns = _as_int(row.get("timestamp_ns"))
         return {
-            "sync_timestamp_ns": _as_int(row.get("timestamp_ns")),
+            "sync_timestamp_ns": alignment_timestamp_ns,
+            "alignment_timestamp_ns": alignment_timestamp_ns,
+            "jetson_timestamp_ns": _as_int(aligned.get("jetson_timestamp_ns")),
+            "zed_image_timestamp_ns": _as_int(aligned.get("zed_image_timestamp_ns")),
+            "delta_jetson_ms": _as_float(aligned.get("delta_jetson_ms")),
+            "delta_zed_ms": _as_float(aligned.get("delta_zed_ms")),
             "front_dt_ms": _as_float(row.get("front_dt_ms")),
             "rear_dt_ms": _as_float(row.get("rear_dt_ms")),
         }
@@ -805,7 +777,6 @@ def run_replay(args: argparse.Namespace) -> int:
             start_row=args.start_row,
             end_row=args.end_row,
             strict=args.strict,
-            prepared_dir=Path(args.prepared_dir).resolve() if args.prepared_dir else None,
         )
     )
     events = source.events()
@@ -860,7 +831,6 @@ def run_summary(args: argparse.Namespace) -> int:
             start_row=args.start_row,
             end_row=args.end_row,
             strict=False,
-            prepared_dir=Path(args.prepared_dir).resolve() if args.prepared_dir else None,
         )
     )
     print(json.dumps(source.summary(), ensure_ascii=False, indent=2))
@@ -872,7 +842,6 @@ def add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--mode", choices=["frame", "stream", "both", "cuvslam", "all"], default="frame")
     parser.add_argument("--start-row", type=int, default=0, help="First alignment/ZED index row to replay")
     parser.add_argument("--end-row", type=int, default=0, help="Stop before this alignment/ZED index row; 0 means no limit")
-    parser.add_argument("--prepared-dir", default=None, help="Prepared output directory used to resolve extracted depth assets")
 
 
 def build_parser() -> argparse.ArgumentParser:

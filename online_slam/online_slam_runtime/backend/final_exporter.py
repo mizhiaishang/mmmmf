@@ -25,7 +25,6 @@ class FinalExporter:
         topology_hierarchy_timeout_s: float = 180.0,
         topology_hierarchy_max_images: int = 5,
         topology_hierarchy_caption_cache_dir: Path | None = None,
-        track_csv_path: Path | None = None,
     ) -> None:
         ensure_slam_imports()
         from nav_graph_export_utils import export_graph_visualization_3d, export_object3d_tracking_visualization
@@ -44,7 +43,6 @@ class FinalExporter:
             if topology_hierarchy_caption_cache_dir is not None
             else None
         )
-        self.track_csv_path = track_csv_path
         self.attach_llm_topology_hierarchy = attach_llm_topology_hierarchy
         self.export_qa_dsg_from_paths = export_qa_dsg_from_paths
         self.export_graph_visualization_3d = export_graph_visualization_3d
@@ -195,7 +193,9 @@ class FinalExporter:
             "--max-frames",
             str(int(max_frames)),
             "--cloud-points",
-            "12000",
+            "0",
+            "--cuvslam-frame-stride",
+            "5",
             "--image-width",
             "640",
             "--grow-pointcloud",
@@ -231,7 +231,6 @@ class FinalExporter:
         return self.export_qa_dsg_from_paths(
             nav_contents_path=nav_contents_path,
             tracking_summary_path=tracking_summary_path,
-            track_csv_path=self.track_csv_path,
             output_dir=self.qa_dsg_output_dir,
             mapping_events_path=mapping_events_path,
             write_live_snapshot=write_live_snapshot,

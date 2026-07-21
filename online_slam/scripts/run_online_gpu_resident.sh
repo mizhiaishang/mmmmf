@@ -24,13 +24,15 @@ SEMANTIC_FRAME_HZ="${SEMANTIC_FRAME_HZ:-1.0}"
 QUEUE_SIZE="${QUEUE_SIZE:-64}"
 STARTUP_TIMEOUT_S="${STARTUP_TIMEOUT_S:-300}"
 MAX_FRAMES="${MAX_FRAMES:-0}"
-POSE_MODE="${POSE_MODE:-track}"
+POSE_MODE="${POSE_MODE:-auto}"
 SVO_PATH="${SVO_PATH:-}"
 EVENT_LOG="${EVENT_LOG:-1}"
 NO_SLEEP="${NO_SLEEP:-0}"
 OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 TOPOLOGY_MIN_WAYPOINTS="${TOPOLOGY_MIN_WAYPOINTS:-5}"
 TOPOLOGY_HIERARCHY_MODEL="${TOPOLOGY_HIERARCHY_MODEL:-gemma4:12b}"
+ENABLE_TOPOLOGY_HIERARCHY="${ENABLE_TOPOLOGY_HIERARCHY:-0}"
+ASYNC_TOPOLOGY_HIERARCHY="${ASYNC_TOPOLOGY_HIERARCHY:-0}"
 
 export CUDA_VISIBLE_DEVICES="${GPU_ID}"
 mkdir -p "${OUTPUT}"
@@ -53,14 +55,19 @@ args=(
   --opr-config "${ONLION_SLAM_ROOT}/models/opr/multi-image_lidar_late-fusion.yaml"
   --opr-weights "${ONLION_SLAM_ROOT}/models/opr/multi-image_lidar_late-fusion_itlp-finetune.pth"
   --object3d-engine-root "${ONLION_SLAM_ROOT}/third_party"
-  --enable-topology-hierarchy
-  --async-topology-hierarchy
-  --topology-hierarchy-model "${TOPOLOGY_HIERARCHY_MODEL}"
-  --topology-hierarchy-ollama-host "${OLLAMA_HOST}"
-  --topology-hierarchy-timeout-s "${TOPOLOGY_HIERARCHY_TIMEOUT_S:-180}"
-  --topology-hierarchy-max-images "${TOPOLOGY_HIERARCHY_MAX_IMAGES:-5}"
   --rerun-output "${OUTPUT}/rerun/semantic_topomap_replay.rrd"
 )
+
+if [[ "${ENABLE_TOPOLOGY_HIERARCHY}" == "1" ]]; then
+  args+=(--enable-topology-hierarchy)
+  if [[ "${ASYNC_TOPOLOGY_HIERARCHY}" == "1" ]]; then
+    args+=(--async-topology-hierarchy)
+  fi
+  args+=(--topology-hierarchy-model "${TOPOLOGY_HIERARCHY_MODEL}")
+  args+=(--topology-hierarchy-ollama-host "${OLLAMA_HOST}")
+  args+=(--topology-hierarchy-timeout-s "${TOPOLOGY_HIERARCHY_TIMEOUT_S:-180}")
+  args+=(--topology-hierarchy-max-images "${TOPOLOGY_HIERARCHY_MAX_IMAGES:-5}")
+fi
 
 if [[ -n "${PREPARED_DIR}" ]]; then
   args+=(--prepared-dir "${PREPARED_DIR}")

@@ -297,6 +297,8 @@ def serialize_waypoint(
     """Convert one waypoint node plus its graph neighbors into JSON."""
 
     attrs = graph.nodes[waypoint_id]
+    slam_payload = attrs.get("slam") if isinstance(attrs.get("slam"), dict) else {}
+    online_payload = attrs.get("online") if isinstance(attrs.get("online"), dict) else {}
     object_ids: List[str] = []
     adjacent_waypoint_ids: List[str] = []
 
@@ -337,8 +339,13 @@ def serialize_waypoint(
         "depth_path": attrs.get("depth_path"),
         "lidar_path": attrs.get("lidar_path"),
         "source_path": attrs.get("source_path"),
-        "slam": attrs.get("slam", {}),
-        "online": attrs.get("online", {}),
+        "slam": slam_payload,
+        "online": online_payload,
+        "slam_frame_id": slam_payload.get("slam_frame_id") or online_payload.get("slam_frame_id"),
+        "slam_timestamp_ns": slam_payload.get("slam_timestamp_ns") or online_payload.get("slam_timestamp_ns"),
+        "zed_frame_id": slam_payload.get("zed_frame_id") or online_payload.get("zed_frame_id"),
+        "jetson_timestamp_ns": slam_payload.get("jetson_timestamp_ns") or online_payload.get("jetson_timestamp_ns"),
+        "zed_image_timestamp_ns": slam_payload.get("zed_image_timestamp_ns") or online_payload.get("zed_image_timestamp_ns"),
         "observation_count": attrs.get("observation_count"),
         "previous_waypoint_id": previous_waypoint_id,
         "next_waypoint_id": next_waypoint_id,

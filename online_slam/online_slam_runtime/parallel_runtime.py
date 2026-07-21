@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any, Protocol
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from .backend.final_exporter import FinalExporter
 from .backend.nav_graph_builder import OnlineNavGraphBuilder as BackendNavGraphBuilder
@@ -144,22 +145,6 @@ def _materialize_event_assets(event: dict[str, Any]) -> dict[str, Any]:
     return event
 
 
-def _append_runtime_track_row(event: dict[str, Any]) -> None:
-    runtime_row = event.get("runtime_track_row")
-    prepared = event.get("prepared") if isinstance(event.get("prepared"), dict) else {}
-    track_csv = prepared.get("track_csv")
-    if not isinstance(runtime_row, dict) or not track_csv:
-        return
-    row = dict(runtime_row)
-    row["semantic_frame_index"] = _safe_int(event.get("semantic_frame_index"))
-    path = Path(str(track_csv))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", newline="", encoding="utf-8") as handle:
-        fieldnames = list(row.keys())
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writerow(row)
-
-
 def _timestamp_ns(event: dict[str, Any]) -> int:
     return _int_or_default(event.get("timestamp_ns"), 0)
 
@@ -187,6 +172,15 @@ def _ensure_slam_imports() -> None:
         sys.path.insert(0, text)
 
 
+def _ensure_runtime_environment() -> None:
+    _ensure_slam_imports()
+    try:
+        from semantic_topomap.runtime_env import ensure_runtime_environment
+    except Exception:
+        return
+    ensure_runtime_environment(reexec=False)
+
+
 def _resolve_model_path(value: str | Path | None, default_relative: str) -> Path:
     path = Path(str(value or default_relative)).expanduser()
     if not path.is_absolute():
@@ -210,6 +204,29 @@ def _quat_xyzw_from_pose(pose: dict[str, Any]) -> list[float]:
         _float_or_default(pose.get("qz"), 0.0),
         _float_or_default(pose.get("qw"), 1.0),
     ]
+
+
+def _remap_zed_to_code_pose(
+    *,
+    position_xyz: list[float],
+    quat_xyzw: list[float],
+) -> tuple[list[float], list[float]]:
+    """Map ZED/cuVSLAM coordinates into the runtime/world frame."""
+
+    basis = np.array(
+        [
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    position = np.asarray(position_xyz, dtype=np.float64)
+    rotation = Rotation.from_quat(np.asarray(quat_xyzw, dtype=np.float64)).as_matrix()
+    mapped_position = basis @ position
+    mapped_rotation = basis @ rotation @ basis.T
+    mapped_quat = Rotation.from_matrix(mapped_rotation).as_quat()
+    return mapped_position.astype(float).tolist(), mapped_quat.astype(float).tolist()
 
 
 def _color_from_id(identifier: int) -> list[int]:
@@ -382,8 +399,7 @@ class SharedRuntimeStats:
 @dataclass(frozen=True)
 class OnlineRuntimeConfig:
     output_dir: Path
-    track_csv: Path | None
-    pose_mode: str = "track"
+    pose_mode: str = "trajectory"
     cuvslam_dir: Path | None = None
     svo_path: Path | None = None
     cuvslam_snapshot_stride: int = 30
@@ -431,25 +447,51 @@ class PoseCache:
         self._latest_key = "__latest__"
         self._timestamps_key = "__timestamps__"
         self._by_timestamp_prefix = "__ts__:"
+        self._by_recorded_prefix = "__recorded__:"
+        self._by_zed_frame_prefix = "__zed_frame__:"
 
-    def put(self, sequence_index: int, pose: dict[str, Any]) -> None:
+    def put(self, sequence_index: int | None, pose: dict[str, Any]) -> None:
         with self._lock:
-            self._by_sequence[int(sequence_index)] = dict(pose)
-            self._by_sequence[self._latest_key] = {"sequence_index": int(sequence_index), "pose": dict(pose)}
+            pose_copy = dict(pose)
+            if sequence_index is not None:
+                self._by_sequence[int(sequence_index)] = dict(pose_copy)
+            self._by_sequence[self._latest_key] = {"sequence_index": int(sequence_index or -1), "pose": dict(pose_copy)}
             timestamp_ns = _pose_timestamp_ns(pose)
             if timestamp_ns is not None:
                 ts_key = f"{self._by_timestamp_prefix}{int(timestamp_ns)}"
-                self._by_sequence[ts_key] = dict(pose)
+                self._by_sequence[ts_key] = dict(pose_copy)
                 timestamps = list(self._by_sequence.get(self._timestamps_key, []))
                 if int(timestamp_ns) not in timestamps:
                     timestamps.append(int(timestamp_ns))
                     timestamps.sort()
                     self._by_sequence[self._timestamps_key] = timestamps
+            recorded_frame_index = _safe_int(pose.get("recorded_frame_index"))
+            if recorded_frame_index is not None:
+                self._by_sequence[f"{self._by_recorded_prefix}{int(recorded_frame_index)}"] = dict(pose_copy)
+            zed_frame_id = _safe_int(pose.get("zed_frame_id"))
+            if zed_frame_id is None:
+                zed_frame_id = _safe_int(pose.get("matched_frame_id"))
+            if zed_frame_id is not None:
+                self._by_sequence[f"{self._by_zed_frame_prefix}{int(zed_frame_id)}"] = dict(pose_copy)
 
     def get(self, sequence_index: int) -> dict[str, Any] | None:
         with self._lock:
             pose = self._by_sequence.get(int(sequence_index))
             return dict(pose) if pose is not None else None
+
+    def get_by_recorded_frame_index(self, recorded_frame_index: int | None) -> dict[str, Any] | None:
+        if recorded_frame_index is None:
+            return None
+        with self._lock:
+            pose = self._by_sequence.get(f"{self._by_recorded_prefix}{int(recorded_frame_index)}")
+            return dict(pose) if isinstance(pose, dict) else None
+
+    def get_by_zed_frame_id(self, zed_frame_id: int | None) -> dict[str, Any] | None:
+        if zed_frame_id is None:
+            return None
+        with self._lock:
+            pose = self._by_sequence.get(f"{self._by_zed_frame_prefix}{int(zed_frame_id)}")
+            return dict(pose) if isinstance(pose, dict) else None
 
     def get_nearest_timestamp(self, target_timestamp_ns: int | None) -> dict[str, Any] | None:
         if target_timestamp_ns is None:
@@ -508,8 +550,8 @@ def _pose_timestamp_ns(pose: dict[str, Any] | None) -> int | None:
     if not isinstance(pose, dict):
         return None
     value = _first_not_none(
-        _safe_int(pose.get("pose_match_timestamp_ns")),
         _safe_int(pose.get("pose_event_timestamp_ns")),
+        _safe_int(pose.get("pose_match_timestamp_ns")),
         _safe_int(pose.get("track_timestamp_ns")),
         _safe_int(pose.get("jetson_timestamp_ns")),
         default=None,
@@ -526,6 +568,47 @@ def _pose_timestamp_delta(pose: dict[str, Any] | None, target_timestamp_ns: int 
     return float(abs(int(ts) - int(target_timestamp_ns)))
 
 
+def _event_pose_keys(event: dict[str, Any]) -> dict[str, int | None]:
+    frame_ids = event.get("frame_ids") if isinstance(event.get("frame_ids"), dict) else {}
+    return {
+        "sequence_index": _safe_int(event.get("semantic_frame_index"), _sequence_index(event)),
+        "recorded_frame_index": _safe_int(
+            frame_ids.get("recorded_frame_index") if isinstance(frame_ids, dict) else None,
+            _safe_int(frame_ids.get("front_recorded_frame_index") if isinstance(frame_ids, dict) else None),
+        ),
+        "zed_frame_id": _safe_int(frame_ids.get("zed_frame_id") if isinstance(frame_ids, dict) else None),
+    }
+
+
+def _wait_for_exact_pose(
+    cache: Any,
+    event: dict[str, Any],
+    *,
+    timeout_s: float = 30.0,
+    poll_s: float = 0.01,
+) -> dict[str, Any] | None:
+    keys = _event_pose_keys(event)
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while time.monotonic() <= deadline:
+        recorded_frame_index = keys.get("recorded_frame_index")
+        zed_frame_id = keys.get("zed_frame_id")
+        sequence_index = keys.get("sequence_index")
+        if recorded_frame_index is not None and callable(getattr(cache, "get_by_recorded_frame_index", None)):
+            pose = cache.get_by_recorded_frame_index(recorded_frame_index)
+            if isinstance(pose, dict):
+                return pose
+        if zed_frame_id is not None and callable(getattr(cache, "get_by_zed_frame_id", None)):
+            pose = cache.get_by_zed_frame_id(zed_frame_id)
+            if isinstance(pose, dict):
+                return pose
+        if recorded_frame_index is None and zed_frame_id is None and sequence_index is not None and callable(getattr(cache, "get", None)):
+            pose = cache.get(sequence_index)
+            if isinstance(pose, dict):
+                return pose
+        time.sleep(max(0.001, float(poll_s)))
+    return None
+
+
 def _wait_for_nearest_pose(
     cache: Any,
     sequence_index: int,
@@ -537,6 +620,9 @@ def _wait_for_nearest_pose(
     deadline = time.monotonic() + max(0.0, float(timeout_s))
     best: dict[str, Any] | None = None
     while time.monotonic() <= deadline:
+        exact = cache.get(sequence_index) if callable(getattr(cache, "get", None)) else None
+        if isinstance(exact, dict):
+            return exact
         nearest = cache.get_nearest_timestamp(target_timestamp_ns) if callable(getattr(cache, "get_nearest_timestamp", None)) else None
         latest = cache.get_latest() if callable(getattr(cache, "get_latest", None)) else None
         candidates = [item for item in (nearest, latest) if isinstance(item, dict)]
@@ -558,17 +644,16 @@ class PoseProvider:
     Replays existing cuVSLAM-derived pose rows for dataset playback.
     """
 
-    mode = "track"
+    mode = "trajectory"
 
-    def __init__(self, track_csv: Path | None, *, pose_mode: str = "track", cuvslam_dir: Path | None = None):
+    def __init__(self, *, pose_mode: str = "trajectory", cuvslam_dir: Path | None = None):
         self.mode = str(pose_mode)
-        self.track_csv = track_csv
         self.cuvslam_dir = cuvslam_dir
         self.rows: list[dict[str, str]] = []
         self.timestamps: list[int] = []
         self.rows_by_frame_id: dict[int, int] = {}
-        source_csv = self._source_csv(track_csv, cuvslam_dir)
-        if self.mode not in {"track", "trajectory"}:
+        source_csv = self._source_csv(cuvslam_dir)
+        if self.mode != "trajectory":
             raise ValueError(f"unsupported pose mode: {self.mode}")
         if source_csv is None or not source_csv.exists():
             raise FileNotFoundError(f"pose csv not found for pose mode {self.mode}: {source_csv}")
@@ -588,43 +673,55 @@ class PoseProvider:
             if frame_id is not None:
                 self.rows_by_frame_id[int(frame_id)] = index
 
-    def _source_csv(self, track_csv: Path | None, cuvslam_dir: Path | None) -> Path | None:
-        if self.mode == "trajectory":
-            if cuvslam_dir is None:
-                return None
-            return cuvslam_dir / "trajectory.csv"
-        return track_csv
+    def _source_csv(self, cuvslam_dir: Path | None) -> Path | None:
+        if cuvslam_dir is None:
+            return None
+        return cuvslam_dir / "trajectory.csv"
 
     def lookup(self, event: dict[str, Any]) -> dict[str, Any]:
         timestamp_ns = _timestamp_ns(event)
         index = self._match_index(event, timestamp_ns)
         row = self.rows[index]
-        return {
-            "position": [
+        mapped_position, mapped_quat_xyzw = _remap_zed_to_code_pose(
+            position_xyz=[
                 _float_or_default(row.get("tx"), 0.0),
                 _float_or_default(row.get("ty"), 0.0),
                 _float_or_default(row.get("tz"), 0.0),
             ],
-            "rotation": [
-                _float_or_default(row.get("qw"), 1.0),
+            quat_xyzw=[
                 _float_or_default(row.get("qx"), 0.0),
                 _float_or_default(row.get("qy"), 0.0),
                 _float_or_default(row.get("qz"), 0.0),
+                _float_or_default(row.get("qw"), 1.0),
+            ],
+        )
+        return {
+            "position": mapped_position,
+            "rotation": [
+                float(mapped_quat_xyzw[3]),
+                float(mapped_quat_xyzw[0]),
+                float(mapped_quat_xyzw[1]),
+                float(mapped_quat_xyzw[2]),
             ],
             "pose_source": "runtime_track_csv",
             "pose_mode": self.mode,
-            "track_csv": str(self.track_csv),
+            "trajectory_csv": str(self.track_csv),
             "cuvslam_dir": str(self.cuvslam_dir) if self.cuvslam_dir else None,
-            "track_row_index": index,
+            "trajectory_row_index": index,
             "pose_match_timestamp_ns": self.timestamps[index],
             "track_timestamp_ns": self.timestamps[index],
             "match_dt_ns": abs(int(timestamp_ns) - int(self.timestamps[index])),
+            "recorded_frame_index": _safe_int(
+                (event.get("frame_ids") or {}).get("recorded_frame_index") if isinstance(event.get("frame_ids"), dict) else None,
+                _safe_int((event.get("frame_ids") or {}).get("front_recorded_frame_index") if isinstance(event.get("frame_ids"), dict) else None),
+            ),
+            "zed_frame_id": _safe_int((event.get("frame_ids") or {}).get("zed_frame_id") if isinstance(event.get("frame_ids"), dict) else None),
             "matched_frame_id": _safe_int(row.get("frame_id")),
-            "match_strategy": "recorded_frame_index" if self.mode == "trajectory" else "timestamp_nearest",
+            "match_strategy": "recorded_frame_index",
         }
 
     def _match_index(self, event: dict[str, Any], timestamp_ns: int) -> int:
-        if self.mode == "trajectory" and self.rows_by_frame_id:
+        if self.rows_by_frame_id:
             frame_ids = event.get("frame_ids") if isinstance(event.get("frame_ids"), dict) else {}
             recorded = _safe_int(frame_ids.get("front_recorded_frame_index") if isinstance(frame_ids, dict) else None)
             if recorded is not None:
@@ -691,6 +788,7 @@ class SvoCuVslamPoseProvider:
         self.snapshots: list[dict[str, Any]] = []
         self.failed_frames = 0
         self.closed = False
+        self._last_pose_payload: dict[str, Any] | None = None
 
     def lookup(self, event: dict[str, Any]) -> dict[str, Any]:
         frame_ids = event.get("frame_ids") if isinstance(event.get("frame_ids"), dict) else {}
@@ -709,7 +807,7 @@ class SvoCuVslamPoseProvider:
         while self.current_recorded_index < int(target_recorded):
             pose_payload = self._grab_next(event)
         if pose_payload is None:
-            pose_payload = self._grab_next(event)
+            pose_payload = dict(self._last_pose_payload) if isinstance(self._last_pose_payload, dict) else self._grab_next(event)
         return pose_payload
 
     def _grab_next(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -726,6 +824,7 @@ class SvoCuVslamPoseProvider:
         )
         if pose_estimate.world_from_rig is None:
             self.failed_frames += 1
+            target_track_timestamp_ns = _safe_int((event.get("sync") or {}).get("zed_image_timestamp_ns") if isinstance(event.get("sync"), dict) else None, _timestamp_ns(event))
             return {
                 "position": [0.0, 0.0, 0.0],
                 "rotation": [1.0, 0.0, 0.0, 0.0],
@@ -734,14 +833,16 @@ class SvoCuVslamPoseProvider:
                 "cuvslam_dir": str(self.output_dir),
                 "svo_source": "runtime_replay_cache",
                 "recorded_frame_index": self.current_recorded_index,
+                "zed_frame_id": _safe_int((event.get("frame_ids") or {}).get("zed_frame_id") if isinstance(event.get("frame_ids"), dict) else None),
                 "pose_match_timestamp_ns": _timestamp_ns(event),
                 "track_timestamp_ns": timestamp_ns,
-                "match_dt_ns": abs(_timestamp_ns(event) - timestamp_ns),
+                "match_dt_ns": abs(int(target_track_timestamp_ns) - int(timestamp_ns)),
             }
 
         pose = slam_pose if self.cfg.cuvslam_enable_slam and slam_pose is not None else pose_estimate.world_from_rig.pose
-        position = _finite_vec3(pose.translation) or [0.0, 0.0, 0.0]
-        rotation_xyzw = [float(item) for item in pose.rotation]
+        raw_position = _finite_vec3(pose.translation) or [0.0, 0.0, 0.0]
+        raw_rotation_xyzw = [float(item) for item in pose.rotation]
+        position, rotation_xyzw = _remap_zed_to_code_pose(position_xyz=raw_position, quat_xyzw=raw_rotation_xyzw)
         rotation_wxyz = [rotation_xyzw[3], rotation_xyzw[0], rotation_xyzw[1], rotation_xyzw[2]]
         cuvslam_frame_id = int(self.current_recorded_index) + 1
         self.trajectory.append(position)
@@ -749,13 +850,13 @@ class SvoCuVslamPoseProvider:
             {
                 "frame_id": cuvslam_frame_id,
                 "timestamp_ns": timestamp_ns,
-                "tx": position[0],
-                "ty": position[1],
-                "tz": position[2],
-                "qx": rotation_xyzw[0],
-                "qy": rotation_xyzw[1],
-                "qz": rotation_xyzw[2],
-                "qw": rotation_xyzw[3],
+                "tx": raw_position[0],
+                "ty": raw_position[1],
+                "tz": raw_position[2],
+                "qx": raw_rotation_xyzw[0],
+                "qy": raw_rotation_xyzw[1],
+                "qz": raw_rotation_xyzw[2],
+                "qw": raw_rotation_xyzw[3],
             }
         )
         if cuvslam_frame_id == 1 or cuvslam_frame_id % max(1, int(self.cfg.cuvslam_snapshot_stride)) == 0:
@@ -777,7 +878,7 @@ class SvoCuVslamPoseProvider:
                     "landmarks": landmarks,
                 }
             )
-        return {
+        payload = {
             "position": position,
             "rotation": rotation_wxyz,
             "pose_source": "cuvslam_svo",
@@ -785,12 +886,23 @@ class SvoCuVslamPoseProvider:
             "cuvslam_dir": str(self.output_dir),
             "svo_source": "runtime_replay_cache",
             "recorded_frame_index": self.current_recorded_index,
+            "zed_frame_id": _safe_int((event.get("frame_ids") or {}).get("zed_frame_id") if isinstance(event.get("frame_ids"), dict) else None),
             "matched_frame_id": cuvslam_frame_id,
             "pose_match_timestamp_ns": _timestamp_ns(event),
             "track_timestamp_ns": timestamp_ns,
-            "match_dt_ns": abs(_timestamp_ns(event) - timestamp_ns),
+            "match_dt_ns": abs(
+                int(
+                    _safe_int(
+                        (event.get("sync") or {}).get("zed_image_timestamp_ns") if isinstance(event.get("sync"), dict) else None,
+                        _timestamp_ns(event),
+                    )
+                )
+                - int(timestamp_ns)
+            ),
             "match_strategy": "svo_sequential_recorded_frame_index",
         }
+        self._last_pose_payload = dict(payload)
+        return payload
 
     def finalize(self) -> dict[str, Any]:
         if self.closed:
@@ -983,7 +1095,7 @@ class DescriptorTopoProvider:
     """Online TopoSLAM provider using OPR descriptor + CurrentNode state."""
 
     mode = "descriptor"
-    requires_pose = False
+    requires_pose = True
 
     def __init__(self, cfg: OnlineRuntimeConfig):
         _ensure_slam_imports()
@@ -992,14 +1104,16 @@ class DescriptorTopoProvider:
         from hydra.utils import instantiate
         from omegaconf import OmegaConf
         from opr.datasets.augmentations import DefaultCloudSetTransform, DefaultCloudTransform, DefaultImageTransform
-        from opr.pipelines.place_recognition import PlaceRecognitionPipeline
+        from opr.utils import init_model
         from semantic_topomap.build_map_legacy import append_import_roots, resolve_opr_device
         from semantic_topomap.current_node import CurrentNode
+        from semantic_topomap.dataset.prepare_legacy import decode_vlp16_packets
         from semantic_topomap.topomap import Topomap
 
         self.cfg = cfg
         self.cv2 = cv2
         self.torch = torch
+        self.decode_vlp16_packets = decode_vlp16_packets
         append_import_roots(str(cfg.opr_root), package_name="opr")
         self.device = resolve_opr_device(str(cfg.device))
         self.image_transform = DefaultImageTransform(resize=(320, 192), train=False)
@@ -1008,14 +1122,15 @@ class DescriptorTopoProvider:
         self.mink_quantization_size = 0.5
         model_config = OmegaConf.load(str(cfg.opr_config))
         model = instantiate(model_config)
-        pipeline = PlaceRecognitionPipeline(
-            database_dir=str(cfg.replay_cache_dir or cfg.output_dir),
+        # Use the OPR model directly for online per-frame descriptor inference.
+        # The PlaceRecognitionPipeline wrapper initializes an offline database and
+        # currently hard-requires database_dir/track.csv, which blocks raw-dataset
+        # online runs before any topology packets are produced.
+        self.model = init_model(
             model=model,
-            model_weights_path=str(cfg.opr_weights),
+            weights_path=str(cfg.opr_weights),
             device=self.device,
         )
-        self.model = pipeline.model
-        self.model.eval()
         self.descriptor_cache: dict[int, np.ndarray] = {}
         self.last_descriptor_elapsed_ms = 0.0
         self.last_descriptor_cache_hit = False
@@ -1129,12 +1244,32 @@ class DescriptorTopoProvider:
         return self.image_transform(image_rgb)
 
     def _load_lidar_tensor(self, path: str) -> Any:
-        pc = np.fromfile(str(path), dtype=np.float32).reshape((-1, 4))[:, :-1]
+        pc = self._decode_lidar_points(path)
         in_range = np.all(np.logical_and(-100 <= pc, pc <= 100), axis=1)
         pc = pc[in_range]
         if pc.size == 0:
             pc = np.zeros((1, 3), dtype=np.float32)
         return self.torch.tensor(pc, dtype=self.torch.float32)
+
+    def _decode_lidar_points(self, path: str) -> np.ndarray:
+        lidar_path = Path(str(path))
+        raw_bytes = lidar_path.read_bytes()
+
+        # Raw dataset replay uses recorded Velodyne packets. Prepared datasets
+        # may already contain float32 xyzi point clouds, so support both.
+        packet_points = self.decode_vlp16_packets(raw_bytes)
+        if packet_points.size > 0:
+            return packet_points[:, :3]
+
+        raw = np.frombuffer(raw_bytes, dtype=np.float32)
+        if raw.size >= 4 and raw.size % 4 == 0:
+            return raw.reshape((-1, 4))[:, :3]
+        if raw.size >= 3 and raw.size % 3 == 0:
+            return raw.reshape((-1, 3))
+        raise ValueError(
+            f"unsupported lidar binary layout: {lidar_path} "
+            f"(float32_count={raw.size}, bytes={len(raw_bytes)})"
+        )
 
     def _pose_tensor(self, event: dict[str, Any], pose: dict[str, Any] | None) -> Any:
         pose_dict = pose if isinstance(pose, dict) else {}
@@ -1198,7 +1333,7 @@ def _make_topology_provider(cfg: OnlineRuntimeConfig) -> TopologyProvider:
 def _make_pose_provider(cfg: OnlineRuntimeConfig) -> PoseProvider:
     if cfg.pose_mode == "svo":
         return SvoCuVslamPoseProvider(cfg)  # type: ignore[return-value]
-    return PoseProvider(cfg.track_csv, pose_mode=cfg.pose_mode, cuvslam_dir=cfg.cuvslam_dir)
+    return PoseProvider(pose_mode=cfg.pose_mode, cuvslam_dir=cfg.cuvslam_dir)
 
 
 class SensorProducer(threading.Thread):
@@ -1280,7 +1415,6 @@ class SensorProducer(threading.Thread):
                 event["semantic_frame_index"] = int(semantic_index)
                 event["semantic_frame_stride"] = int(self.semantic_frame_stride)
                 event = _materialize_event_assets(event)
-                _append_runtime_track_row(event)
                 packet = {"packet_type": "sensor_frame", "source_line": "sensor_replay", "event": event}
                 self.pose_queue.put(dict(event))
                 for target in (self.object_queue, self.topo_queue):
@@ -1329,7 +1463,8 @@ class PoseWorker(threading.Thread):
                 pose["pose_event_timestamp_ns"] = _timestamp_ns(event)
                 pose["pose_event_type"] = str(event.get("event_type") or "")
                 pose["pose_event_sequence_index"] = int(sequence_index)
-                self.pose_cache.put(sequence_index, pose)
+                cache_sequence_index = sequence_index if str(event.get("event_type") or "") == "sensor_frame" else None
+                self.pose_cache.put(cache_sequence_index, pose)
                 event_type = str(event.get("event_type") or "")
                 packet = None
                 if event_type == "sensor_frame":
@@ -1395,9 +1530,9 @@ class ObjectWorker(threading.Thread):
                 started = time.perf_counter()
                 sequence_index = _sequence_index(event)
                 if bool(getattr(self.provider, "requires_pose", False)):
-                    pose = _wait_for_nearest_pose(self.pose_cache, sequence_index, target_timestamp_ns=_timestamp_ns(event), timeout_s=30.0)
+                    pose = _wait_for_exact_pose(self.pose_cache, event, timeout_s=30.0)
                 else:
-                    pose = self.pose_cache.get(sequence_index) or self.pose_cache.get_latest()
+                    pose = _wait_for_exact_pose(self.pose_cache, event, timeout_s=30.0) or self.pose_cache.get_latest()
                 if bool(getattr(self.provider, "requires_topology", False)):
                     topology = _wait_for_cache(self.topology_cache, sequence_index, timeout_s=30.0)
                 else:
@@ -1492,9 +1627,9 @@ class TopoWorker(threading.Thread):
                 started = time.perf_counter()
                 sequence_index = _sequence_index(event)
                 if bool(getattr(self.provider, "requires_pose", False)):
-                    pose = _wait_for_nearest_pose(self.pose_cache, sequence_index, target_timestamp_ns=_timestamp_ns(event), timeout_s=30.0)
+                    pose = _wait_for_exact_pose(self.pose_cache, event, timeout_s=30.0)
                 else:
-                    pose = self.pose_cache.get(sequence_index) or self.pose_cache.get_latest()
+                    pose = _wait_for_exact_pose(self.pose_cache, event, timeout_s=30.0) or self.pose_cache.get_latest()
                 topo = self.provider.locate(event, pose=pose)
                 self.topology_cache.put(sequence_index, topo)
                 packet = {
@@ -1608,7 +1743,6 @@ class OnlineGraphBackend(threading.Thread):
         topology_hierarchy_ollama_host: str | None = None,
         topology_hierarchy_timeout_s: float = 180.0,
         topology_hierarchy_max_images: int = 5,
-        track_csv_path: Path | None = None,
         rerun_dataset_root: Path | None = None,
         rerun_cuvslam_dir: Path | None = None,
         rerun_output_path: Path | None = None,
@@ -1675,7 +1809,6 @@ class OnlineGraphBackend(threading.Thread):
             topology_hierarchy_timeout_s=self.topology_hierarchy_timeout_s,
             topology_hierarchy_max_images=self.topology_hierarchy_max_images,
             topology_hierarchy_caption_cache_dir=self.topology_caption_cache_dir,
-            track_csv_path=track_csv_path,
         )
         self._remove_stale_final_visual_outputs()
         self.pending: dict[int, dict[str, Any]] = {}
@@ -1918,11 +2051,23 @@ class OnlineGraphBackend(threading.Thread):
             "detections": detections,
             "class_node": str(topology.get("class_node") or "node_0"),
             "slam": {
-                "slam_frame_id": _safe_int(sensor.get("frame_ids", {}).get("slam_frame_id") if isinstance(sensor.get("frame_ids"), dict) else None),
+                "slam_frame_id": _safe_int(
+                    pose.get("matched_frame_id"),
+                    _safe_int(sensor.get("frame_ids", {}).get("slam_frame_id") if isinstance(sensor.get("frame_ids"), dict) else None),
+                ),
                 "zed_frame_id": _safe_int(sensor.get("frame_ids", {}).get("zed_frame_id") if isinstance(sensor.get("frame_ids"), dict) else None),
-                "jetson_timestamp_ns": _safe_int(sensor.get("jetson_timestamp_ns"), _timestamp_ns(sensor)),
-                "zed_image_timestamp_ns": _safe_int(sensor.get("zed_image_timestamp_ns")),
-                "slam_timestamp_ns": _safe_int(sensor.get("sync", {}).get("slam_timestamp_ns") if isinstance(sensor.get("sync"), dict) else None),
+                "jetson_timestamp_ns": _safe_int(
+                    sensor.get("sync", {}).get("jetson_timestamp_ns") if isinstance(sensor.get("sync"), dict) else None,
+                    _safe_int(sensor.get("jetson_timestamp_ns"), _timestamp_ns(sensor)),
+                ),
+                "zed_image_timestamp_ns": _safe_int(
+                    sensor.get("sync", {}).get("zed_image_timestamp_ns") if isinstance(sensor.get("sync"), dict) else None,
+                    _safe_int(sensor.get("zed_image_timestamp_ns")),
+                ),
+                "slam_timestamp_ns": _safe_int(
+                    pose.get("track_timestamp_ns"),
+                    _safe_int(sensor.get("sync", {}).get("slam_timestamp_ns") if isinstance(sensor.get("sync"), dict) else None),
+                ),
                 "pose_source": pose.get("pose_source"),
             },
             "online": {
@@ -1933,10 +2078,24 @@ class OnlineGraphBackend(threading.Thread):
                 "topology_source": topology.get("topology_source"),
                 "topology_state": topology.get("topology_state"),
                 "topology_stable_min_waypoints": int(self.topology_min_waypoints),
-                "slam_frame_id": _safe_int(sensor.get("frame_ids", {}).get("slam_frame_id") if isinstance(sensor.get("frame_ids"), dict) else None),
+                "slam_frame_id": _safe_int(
+                    pose.get("matched_frame_id"),
+                    _safe_int(sensor.get("frame_ids", {}).get("slam_frame_id") if isinstance(sensor.get("frame_ids"), dict) else None),
+                ),
                 "zed_frame_id": _safe_int(sensor.get("frame_ids", {}).get("zed_frame_id") if isinstance(sensor.get("frame_ids"), dict) else None),
-                "jetson_timestamp_ns": _safe_int(sensor.get("jetson_timestamp_ns"), _timestamp_ns(sensor)),
-                "zed_image_timestamp_ns": _safe_int(sensor.get("zed_image_timestamp_ns")),
+                "recorded_frame_index": _safe_int(sensor.get("frame_ids", {}).get("recorded_frame_index") if isinstance(sensor.get("frame_ids"), dict) else None),
+                "jetson_timestamp_ns": _safe_int(
+                    sensor.get("sync", {}).get("jetson_timestamp_ns") if isinstance(sensor.get("sync"), dict) else None,
+                    _safe_int(sensor.get("jetson_timestamp_ns"), _timestamp_ns(sensor)),
+                ),
+                "zed_image_timestamp_ns": _safe_int(
+                    sensor.get("sync", {}).get("zed_image_timestamp_ns") if isinstance(sensor.get("sync"), dict) else None,
+                    _safe_int(sensor.get("zed_image_timestamp_ns")),
+                ),
+                "alignment_timestamp_ns": _safe_int(
+                    sensor.get("sync", {}).get("alignment_timestamp_ns") if isinstance(sensor.get("sync"), dict) else None
+                ),
+                "slam_timestamp_ns": _safe_int(pose.get("track_timestamp_ns")),
                 "front_rgb": _asset_path(sensor, "front_rgb"),
                 "rear_rgb": _asset_path(sensor, "rear_rgb"),
                 "lidar_scan": _asset_path(sensor, "lidar_scan"),
@@ -2146,14 +2305,26 @@ class OnlineGraphBackend(threading.Thread):
         content, stats = self.nav_builder.export_snapshot(prune_min_waypoints=self.topology_min_waypoints)
         self.visual_evidence.attach_to_nav_contents(content)
         self.nav_builder.contents_output.write_text(_json_dumps(content, indent=2), encoding="utf-8")
+        current_topology_signature = self._topology_signature(content)
         hierarchy_summary: dict[str, Any]
         if self.enable_topology_hierarchy and self.async_topology_hierarchy:
+            # Warm caption cache for the final filtered topology snapshot before
+            # the synchronous final export runs. This keeps the final behavior
+            # unchanged while avoiding a second full topology-caption pass when
+            # earlier async results were produced from stale intermediate graphs.
             self._join_async_hierarchy()
+            with self._hierarchy_lock:
+                latest_async = self._latest_hierarchy_result
+            latest_signature = (
+                self._topology_signature(latest_async[1]) if latest_async is not None else ()
+            )
+            if latest_async is None or latest_signature != current_topology_signature:
+                self._maybe_schedule_async_hierarchy(force=True)
+                self._join_async_hierarchy()
         async_result = None
         async_result_matches_current = False
         with self._hierarchy_lock:
             async_result = self._latest_hierarchy_result
-        current_topology_signature = self._topology_signature(content)
         if async_result is not None:
             _hierarchy_graph, source_content, _hierarchy_summary = async_result
             async_topology_signature = self._topology_signature(source_content)
@@ -2224,7 +2395,7 @@ class OnlineGraphBackend(threading.Thread):
                 cuvslam_dir=self.rerun_cuvslam_dir,
                 output_path=self.rerun_output_path,
                 max_frames=self.rerun_max_frames,
-                show_hierarchy=bool(content.get("semantic_regions")),
+                show_hierarchy=bool(content.get("topologies") or content.get("semantic_regions")),
             )
         else:
             stats["rerun"] = {"enabled": False, "skipped": True}
@@ -2456,7 +2627,6 @@ def _process_graph_backend(
     topology_hierarchy_ollama_host: str | None,
     topology_hierarchy_timeout_s: float,
     topology_hierarchy_max_images: int,
-    track_csv_path: Path | None,
     rerun_dataset_root: Path | None,
     rerun_cuvslam_dir: Path | None,
     rerun_output_path: Path | None,
@@ -2488,7 +2658,6 @@ def _process_graph_backend(
             topology_hierarchy_ollama_host=topology_hierarchy_ollama_host,
             topology_hierarchy_timeout_s=topology_hierarchy_timeout_s,
             topology_hierarchy_max_images=topology_hierarchy_max_images,
-            track_csv_path=track_csv_path,
             rerun_dataset_root=rerun_dataset_root,
             rerun_cuvslam_dir=rerun_cuvslam_dir,
             rerun_output_path=rerun_output_path,
@@ -2511,6 +2680,7 @@ def _process_graph_backend(
 
 
 def run_online(args: argparse.Namespace) -> int:
+    _ensure_runtime_environment()
     dataset = Path(args.dataset).resolve()
     output_dir = Path(args.output).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -2522,9 +2692,17 @@ def run_online(args: argparse.Namespace) -> int:
         semantic_frame_stride = max(1, int(round(2.0 / max(0.001, semantic_frame_hz))))
     effective_semantic_hz = 2.0 / float(semantic_frame_stride)
     semantic_period_s = 1.0 / effective_semantic_hz if effective_semantic_hz > 0 else None
-    track_csv = Path(args.track_csv).resolve() if args.track_csv else None
-    prepared_dir = Path(args.prepared_dir).resolve() if args.prepared_dir else (track_csv.parent if track_csv else None)
     cuvslam_dir = Path(args.cuvslam_dir).resolve() if args.cuvslam_dir else None
+    pose_mode = str(args.pose_mode)
+    if pose_mode == "auto":
+        dataset_svo = Path(args.svo_path).resolve() if args.svo_path else (dataset / "zed" / "zed.svo2")
+        if dataset_svo.exists():
+            pose_mode = "svo"
+        else:
+            raise FileNotFoundError(
+                f"pose-mode=auto requires dataset SVO2 for online runtime pose: {dataset_svo}. "
+                "Use --pose-mode trajectory only for explicit regression/debug runs."
+            )
     source = DatasetReplaySource(
         ReplayConfig(
             dataset=dataset,
@@ -2532,23 +2710,19 @@ def run_online(args: argparse.Namespace) -> int:
             start_row=int(args.start_row),
             end_row=int(args.end_row),
             strict=bool(args.strict),
-            prepared_dir=prepared_dir,
             cache_dir=replay_cache_dir,
             cuvslam_dir=Path(args.rerun_cuvslam_dir).resolve() if args.rerun_cuvslam_dir else cuvslam_dir,
             svo_path=Path(args.svo_path).resolve() if args.svo_path else None,
-            materialize_svo=str(args.pose_mode) == "svo",
+            materialize_svo=pose_mode == "svo",
             materialize_assets_on_demand=True,
         )
     )
     events = source.events()
-    runtime_pose_track_csv = source.runtime_pose_track_path or track_csv
-    runtime_semantic_track_csv = source.runtime_semantic_track_path or runtime_pose_track_csv
     runtime_cuvslam_dir = source.runtime_cuvslam_dir
     runtime_svo_path = source.runtime_svo_path
     runtime_cfg = OnlineRuntimeConfig(
         output_dir=output_dir,
-        track_csv=runtime_pose_track_csv,
-        pose_mode=str(args.pose_mode),
+        pose_mode=pose_mode,
         cuvslam_dir=runtime_cuvslam_dir,
         svo_path=runtime_svo_path,
         cuvslam_snapshot_stride=int(args.cuvslam_snapshot_stride),
@@ -2595,7 +2769,7 @@ def run_online(args: argparse.Namespace) -> int:
         events = kept_events
     if not events:
         raise RuntimeError("no sensor_frame events selected")
-    if str(args.pose_mode) == "svo" and runtime_svo_path is None:
+    if pose_mode == "svo" and runtime_svo_path is None:
         raise FileNotFoundError("pose-mode=svo requires replay layer to materialize zed.svo2 into replay_cache")
 
     event_log_path = str(output_dir / "online_runtime_events.jsonl") if bool(args.event_log) else None
@@ -2648,7 +2822,6 @@ def run_online(args: argparse.Namespace) -> int:
                 "topology_hierarchy_ollama_host": args.topology_hierarchy_ollama_host,
                 "topology_hierarchy_timeout_s": float(args.topology_hierarchy_timeout_s),
                 "topology_hierarchy_max_images": int(args.topology_hierarchy_max_images),
-                "track_csv_path": None,
                 "rerun_dataset_root": rerun_dataset_root,
                 "rerun_cuvslam_dir": rerun_cuvslam_dir,
                 "rerun_output_path": rerun_output_path,
@@ -2793,8 +2966,6 @@ def run_online(args: argparse.Namespace) -> int:
         "input_boundary": {
             "owner": "DatasetReplaySource",
             "runtime_cache": str(replay_cache_dir),
-            "runtime_pose_track_csv": str(runtime_pose_track_csv) if runtime_pose_track_csv else None,
-            "runtime_semantic_track_csv": str(runtime_semantic_track_csv) if runtime_semantic_track_csv else None,
             "runtime_cuvslam_dir": str(rerun_cuvslam_dir) if rerun_cuvslam_dir else None,
             "downstream_uses_original_dataset": False,
         },
@@ -2879,16 +3050,14 @@ def run_online(args: argparse.Namespace) -> int:
 
 def add_run_online_parser(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser("run-online", help="Run the online SLAM pipeline")
-    parser.add_argument("--dataset", default="")
-    parser.add_argument("--output", default=str(PACKAGE_ROOT.parent / "outputs" / "four_line_online"))
-    parser.add_argument("--track-csv", default=None, help="Optional cuVSLAM prepared/track.csv for pose packets")
-    parser.add_argument("--pose-mode", choices=["track", "trajectory", "svo"], default="track")
+    parser.add_argument("--dataset", default="/home/zyf/Desktop/dataset_test3")
+    parser.add_argument("--output", default="/home/zyf/online_slam/outputs/four_line_online")
+    parser.add_argument("--pose-mode", choices=["auto", "trajectory", "svo"], default="auto")
     parser.add_argument("--cuvslam-dir", default=None, help="Directory containing cuVSLAM trajectory.csv/final_landmarks.ply")
     parser.add_argument("--svo-path", default=None, help="ZED SVO/SVO2 path for pose-mode=svo")
     parser.add_argument("--cuvslam-snapshot-stride", type=int, default=30)
     parser.add_argument("--cuvslam-max-snapshot-points", type=int, default=2500)
     parser.add_argument("--cuvslam-enable-slam", action="store_true")
-    parser.add_argument("--prepared-dir", default=None, help="Prepared dataset directory for descriptor topology mode")
     parser.add_argument("--start-row", type=int, default=0)
     parser.add_argument("--end-row", type=int, default=0)
     parser.add_argument("--max-frames", type=int, default=0)
